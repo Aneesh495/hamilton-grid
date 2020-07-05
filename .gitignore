@@ -1,0 +1,8 @@
+/target/
+web/dist/
+web/node_modules/
+evidence/runs/
+evidence/staging/
+*.log
+*.tmp
+.DS_Store

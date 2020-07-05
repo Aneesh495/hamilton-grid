@@ -1,0 +1,73 @@
+SHELL := /bin/zsh
+CARGO := cargo
+BIN := target/release/hamilton-grid
+TSC := $(shell command -v tsc 2>/dev/null || echo /Users/aneeshkrishna/.local/share/dev-toolkit/npm/bin/tsc)
+PYTHON := python3
+DOT := dot
+
+.PHONY: all bootstrap doctor build test demo bench acceptance verify docs release \
+        cycle-test full-fill soak soak-24h neg-controls loc-audit clean
+
+all: build
+
+bootstrap:
+	@echo "Checking required toolchains..."
+	@$(CARGO) --version
+	@rustc --version
+	@$(PYTHON) --version
+	@node --version
+	@test -x "$(TSC)" || (echo "TypeScript compiler tsc not found; install via npm install -g typescript" && exit 1)
+	@command -v $(DOT) >/dev/null || (echo "Graphviz dot not found" && exit 1)
+	@echo "Bootstrap checks complete."
+
+doctor: build
+	@$(BIN) doctor
+
+build:
+	@$(CARGO) build --workspace --release
+	@if [ -d web/src ]; then "$(TSC)" -p web/tsconfig.json; fi
+
+test:
+	@$(CARGO) test --workspace
+
+cycle-test: build
+	@$(BIN) cycle-test --out evidence/cycle_test_report.json
+
+full-fill: build
+	@$(BIN) full-fill --width 1000 --height 1000 --seed 20261213 --out-dir evidence/full_fill
+
+bench: build
+	@$(BIN) bench --out evidence/bench_report.json
+
+soak: build
+	@$(BIN) soak --duration-secs 120 --out-dir evidence/soak_pilot
+
+soak-24h: build
+	@$(BIN) soak --duration-secs 86400 --out-dir evidence/soak_24h
+
+neg-controls: build
+	@$(BIN) neg-controls --bundle evidence/acceptance_bundle --out evidence/neg_controls_report.json
+
+acceptance: build
+	@$(BIN) acceptance --out-dir evidence/acceptance_bundle
+
+verify: build
+	@$(BIN) verify --bundle evidence/acceptance_bundle --out evidence/verification_report.json
+
+demo: build
+	@echo "Starting Hamilton Grid interactive server on http://127.0.0.1:8787 ..."
+	@$(BIN) serve --host 127.0.0.1 --port 8787 --web-dir web
+
+docs:
+	@$(PYTHON) scripts/render_diagrams.py
+	@$(PYTHON) scripts/lint_docs.py
+
+loc-audit:
+	@$(PYTHON) scripts/loc_audit.py
+
+release: verify docs neg-controls
+	@echo "Release bundle verified and documentation checks passed."
+
+clean:
+	@$(CARGO) clean
+	@rm -rf web/dist
