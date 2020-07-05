@@ -1,0 +1,27 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/hg-core",
+    "crates/hg-cycle",
+    "crates/hg-replay",
+    "crates/hg-verify",
+    "crates/hg-cli",
+]
+
+[workspace.package]
+version = "0.9.0"
+edition = "2021"
+license = "MIT"
+authors = ["Aneesh Krishna <aneeshkrishnaparthasarathy@gmail.com>"]
+repository = "https://github.com/Aneesh495/hamilton-grid"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+
+[profile.bench]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
