@@ -1,4 +1,179 @@
 //! Core simulation semantics, deterministic RNG, compact occupancy, body ring,
 //! scalar reference oracle, and certified pure-cycle batching for Hamilton Grid.
 
-pub const SPEC_VERSION: &str = "SimSpecV1";
+pub mod batch;
+pub mod body_ring;
+pub mod coords;
+pub mod engine;
+pub mod occupancy;
+pub mod oracle;
+pub mod rng;
+pub mod spec;
+
+pub use batch::{
+    apply_proven_pure_cycle_batch, compute_proven_pure_cycle_skip, verify_batch_equivalence,
+    BatchSkipProof,
+};
+pub use body_ring::{DenseBodyRing, SparseBodyRing};
+pub use coords::{are_adjacent, dir_between_indices, step_index, Dir, GridPos, WorldPos};
+pub use engine::{DenseSim, SimSnapshot, SparseSim, StepOutcome};
+pub use occupancy::{
+    BitGrid, CellKind, DenseOccupancy, FenwickFreeSet, SparseChunkMap, SwapFreePool,
+};
+pub use oracle::{DifferentialAuditor, OracleSim};
+pub use rng::{check_uniformity, DeterministicRng, Pcg32, SplitMix64, UniformityReport, Xoroshiro256PlusPlus};
+pub use spec::{
+    GameMode, MemoryAccounting, ObstaclePreset, ReversalPolicy, RngKind, SimConfig, SpawnRule,
+    SpecError, TailVacateRule, TerminalReason, TopologyKind, SIM_SPEC_TAG, SIM_SPEC_VERSION,
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_rng_uniformity_and_determinism() {
+        for kind in [
+            RngKind::SplitMix64,
+            RngKind::Pcg32,
+            RngKind::Xoroshiro256PlusPlus,
+        ] {
+            let mut r1 = DeterministicRng::new(kind, 42);
+            let mut r2 = DeterministicRng::new(kind, 42);
+            for _ in 0..256 {
+                assert_eq!(r1.next_u64(), r2.next_u64());
+            }
+            let report = check_uniformity(&mut r1, 100, 100_000);
+            assert!(
+                report.passed,
+                "{:?} uniformity failed: chi2={} max_rel={}",
+                kind, report.chi_squared, report.max_rel_dev
+            );
+        }
+    }
+
+    #[test]
+    fn test_swap_pool_fenwick_and_bitgrid_equivalence() {
+        let mut pool = SwapFreePool::new(64);
+        let mut fenwick = FenwickFreeSet::new(64);
+        let mut bits = BitGrid::new(64);
+
+        let remove_order = [0u32, 63, 17, 32, 5, 19, 44, 62];
+        for &c in &remove_order {
+            assert!(pool.remove(c));
+            fenwick.set_free(c as usize, false);
+            assert!(bits.set(c));
+            assert_eq!(pool.free_count(), fenwick.free_count());
+            assert_eq!(pool.free_count(), bits.zeros());
+            pool.verify_bijection().unwrap();
+        }
+        assert!(pool.insert(17));
+        fenwick.set_free(17, true);
+        assert!(bits.clear(17));
+        assert_eq!(pool.free_count(), fenwick.free_count());
+        assert_eq!(pool.free_count(), bits.zeros());
+
+        for k in 0..fenwick.free_count() {
+            let f_cell = fenwick.select(k).unwrap();
+            let b_cell = bits.select_kth_zero(k).unwrap();
+            assert_eq!(f_cell, b_cell);
+            assert!(pool.is_free(f_cell));
+        }
+    }
+
+    #[test]
+    fn test_same_tick_tail_vacate_and_full_board_victory() {
+        let cfg = SimConfig::standard_board(2, 2, 77);
+        let mut sim = DenseSim::with_initial_body(cfg, &[2, 3, 1], Dir::Up, true).unwrap();
+        assert_eq!(sim.food_cell, Some(0));
+        let mut auditor = DifferentialAuditor::from_dense(&sim).unwrap();
+
+        let out = auditor.audit_step(&mut sim, Dir::Left).unwrap();
+        assert!(out.ate_food);
+        assert_eq!(out.spawned_food, None);
+        assert_eq!(out.terminal, Some(TerminalReason::VictoryFullBoard));
+        assert_eq!(sim.food_cell, None);
+        assert_eq!(sim.occ.free_pool.free_count(), 0);
+    }
+
+    #[test]
+    fn test_tail_chase_same_tick_vacate_legal() {
+        let cfg = SimConfig::standard_board(3, 3, 123);
+        let mut sim = DenseSim::with_initial_body(cfg, &[0, 1, 4, 3], Dir::Left, false).unwrap();
+        assert_ne!(sim.food_cell, Some(0));
+        let mut auditor = DifferentialAuditor::from_dense(&sim).unwrap();
+        let out = auditor.audit_step(&mut sim, Dir::Up).unwrap();
+        assert_eq!(out.terminal, None);
+        assert_eq!(sim.body.head(), Some(0));
+        assert_eq!(sim.body.tail(), Some(1));
+    }
+
+    #[test]
+    fn test_oracle_differential_random_walks_and_torus() {
+        for (topo, mode) in [
+            (TopologyKind::BoundedWall, GameMode::FiniteStandard),
+            (TopologyKind::TorusWrap, GameMode::EndlessNoGrowth),
+            (TopologyKind::BlockedGraph, GameMode::TotalTokenAvoid),
+        ] {
+            let mut cfg = SimConfig::standard_board(12, 10, 999);
+            cfg.topology = topo;
+            cfg.mode = mode;
+            if mode == GameMode::TotalTokenAvoid {
+                cfg.hazard_token_count = 6;
+                cfg.growth_per_food = 0;
+            }
+            if topo == TopologyKind::BlockedGraph {
+                cfg.obstacle_preset = ObstaclePreset::SymmetricPillars;
+            }
+            let mut sim = DenseSim::new(cfg).unwrap();
+            let mut auditor = DifferentialAuditor::from_dense(&sim).unwrap();
+            let mut rng = DeterministicRng::new(RngKind::SplitMix64, 555);
+            for _ in 0..400 {
+                if sim.terminal.is_some() {
+                    break;
+                }
+                let d = Dir::from_u8(rng.uniform_u32(4) as u8).unwrap();
+                auditor.audit_step(&mut sim, d).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn test_pure_cycle_batch_skip_equivalence() {
+        let cycle: Vec<u32> = vec![
+            0, 1, 2, 3, 7, 6, 5, 4, 8, 9, 10, 11, 15, 14, 13, 12,
+        ];
+        let mut rank = vec![0u32; 16];
+        for (i, &c) in cycle.iter().enumerate() {
+            rank[c as usize] = i as u32;
+        }
+        let cfg = SimConfig::standard_board(4, 4, 42);
+        let mut sim = DenseSim::with_initial_body(cfg, &[0, 1, 2], Dir::Right, true).unwrap();
+        if let Some(old_f) = sim.food_cell {
+            sim.occ.clear_item(old_f);
+        }
+        sim.occ.place_item(15, CellKind::Food);
+        sim.food_cell = Some(15);
+
+        let skip = compute_proven_pure_cycle_skip(&sim, &cycle, &rank, 100);
+        assert!(skip >= 4, "expected skip >= 4, got {}", skip);
+        let start_clone = sim.clone();
+        let proof = apply_proven_pure_cycle_batch(&mut sim, &cycle, &rank, skip).unwrap();
+        assert_eq!(proof.steps, skip);
+        verify_batch_equivalence(&start_clone, &sim, &cycle, &rank, skip, &[1, skip / 2, skip])
+            .unwrap();
+    }
+
+    #[test]
+    fn test_infinite_sparse_arena() {
+        let mut cfg = SimConfig::infinite_arena(101);
+        cfg.chunk_lru_cap = 16;
+        let mut sim = SparseSim::new(cfg).unwrap();
+        for i in 0..500 {
+            let d = if i % 40 == 39 { Dir::Down } else { Dir::Right };
+            let out = sim.step(d);
+            assert_eq!(out.terminal, None);
+        }
+        assert_eq!(sim.tick, 500);
+    }
+}
