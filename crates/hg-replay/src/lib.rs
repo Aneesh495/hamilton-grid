@@ -1,4 +1,99 @@
 //! Lossless compressed checkpointing, delta streams, branchable audit logs,
 //! cryptographic digests, JSON codec, and evidence bundle persistence.
 
+pub mod branch_audit;
+pub mod codec;
+pub mod crypto;
+pub mod evidence;
+pub mod format;
+pub mod json;
+
+pub use branch_audit::{AuditWindowNode, BranchableAuditLog};
+pub use codec::{compress_lossless, decompress_lossless, PackedActions};
+pub use crypto::{base64_encode, crc32c, from_hex, sha256_bytes, sha256_hex, to_hex, Sha256};
+pub use evidence::{
+    verify_bundle_manifest, write_bundle_manifest, EvidenceItem, GateStatus, HardwareProfile,
+    ManifestEntry,
+};
+pub use format::{write_atomic_bytes, CheckpointData, DeltaTraceSegment};
+pub use json::{json_obj, JsonParseError, JsonValue};
+
 pub const REPLAY_FORMAT_VERSION: &str = "HGDELT01";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hg_core::{DenseSim, Dir, SimConfig};
+
+    #[test]
+    fn test_sha256_fips_vector_and_crc32c() {
+        // FIPS 180-4 test vector for "abc"
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        // CRC32C standard test vector "123456789" -> 0xe3069283
+        assert_eq!(crc32c(b"123456789"), 0xe306_9283);
+    }
+
+    #[test]
+    fn test_lossless_codec_and_packed_actions() {
+        let mut actions = PackedActions::new();
+        for i in 0..5000 {
+            let d = match (i / 17) % 4 {
+                0 => Dir::Right,
+                1 => Dir::Down,
+                2 => Dir::Left,
+                _ => Dir::Up,
+            };
+            actions.push(d);
+        }
+        let comp = compress_lossless(&actions.bytes);
+        assert!(comp.len() < actions.bytes.len(), "expected compression ratio < 1");
+        let decomp = decompress_lossless(&comp).unwrap();
+        assert_eq!(decomp, actions.bytes);
+    }
+
+    #[test]
+    fn test_checkpoint_and_branch_audit_roundtrip() {
+        let cfg = SimConfig::standard_board(20, 20, 4242);
+        let mut sim = DenseSim::new(cfg).unwrap();
+        let start_ckpt = CheckpointData::from_dense(&sim);
+        let mut actions = PackedActions::new();
+        for i in 0..200 {
+            let d = if i % 15 == 14 { Dir::Down } else { Dir::Right };
+            actions.push(d);
+            sim.step(d);
+        }
+
+        // Encode/decode checkpoint and verify corruption fails CRC
+        let mut ckpt_bytes = start_ckpt.encode_bytes();
+        let decoded = CheckpointData::decode_bytes(&ckpt_bytes).unwrap();
+        assert_eq!(decoded.digest_u64, start_ckpt.digest_u64);
+        ckpt_bytes[15] ^= 0xff;
+        assert!(CheckpointData::decode_bytes(&ckpt_bytes).is_err());
+
+        // Branchable audit window log
+        let tmp = std::env::temp_dir().join("hg_replay_test_branch");
+        let _ = std::fs::remove_dir_all(&tmp);
+        let mut log = BranchableAuditLog::new("test_run", 200);
+        let nid = log.record_window(&tmp, None, &start_ckpt, &actions, &sim).unwrap();
+        let branched = log.branch_from_node(&tmp, &nid, None, true).unwrap();
+        assert_eq!(branched.tick, sim.tick);
+        assert_eq!(branched.fast_digest(), sim.fast_digest());
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_json_roundtrip() {
+        let obj = json_obj(vec![
+            ("name", JsonValue::String("hamilton-grid".to_string())),
+            ("count", JsonValue::Number(1_000_000.0)),
+            ("ok", JsonValue::Bool(true)),
+            ("items", JsonValue::Array(vec![JsonValue::Number(1.0), JsonValue::Null])),
+        ]);
+        let s = obj.to_pretty_string();
+        let parsed = JsonValue::parse(&s).unwrap();
+        assert_eq!(parsed, obj);
+    }
+}
