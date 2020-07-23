@@ -1,4 +1,161 @@
 //! Independent verification suite, semantic negative controls, and statistical
 //! uniformity/throughput auditing for Hamilton Grid evidence bundles.
 
+pub mod neg_controls;
+pub mod stats;
+pub mod verifier;
+
+pub use neg_controls::{
+    run_all_semantic_negative_controls, NegativeControlCase, NegativeControlsReport,
+};
+pub use stats::{
+    run_rng_suite_uniformity, run_swap_pool_uniformity_audit, LatencySummary,
+    OccupancyBucketMetrics,
+};
+pub use verifier::{verify_bundle, RejectCode, VerificationReport, VerifyFailure};
+
 pub const VERIFIER_VERSION: &str = "HGVerifyV1";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hg_core::{DenseSim, SimConfig, TerminalReason};
+    use hg_cycle::{
+        choose_certified_shortcut_dir, CyclePattern, CycleTable, ShortcutConfig,
+    };
+    use hg_replay::{
+        json_obj, write_atomic_bytes, write_bundle_manifest, BranchableAuditLog, CheckpointData,
+        JsonValue, PackedActions,
+    };
+
+    #[test]
+    fn test_verifier_and_all_six_semantic_negative_controls() {
+        // Build a complete verified mini-bundle for a 10x10 full fill
+        let tmp = std::env::temp_dir().join("hg_verify_bundle_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        let bundle_dir = tmp.join("bundle");
+        let scratch = tmp.join("scratch");
+        std::fs::create_dir_all(&bundle_dir).unwrap();
+        std::fs::create_dir_all(&scratch).unwrap();
+
+        let cycle = CycleTable::build(10, 10, false, CyclePattern::CombHorizontal).unwrap();
+        let (init_body, init_dir) = cycle.aligned_initial_body(3);
+        let cfg = SimConfig::standard_board(10, 10, 2026);
+        let mut sim = DenseSim::with_initial_body(cfg, &init_body, init_dir, true).unwrap();
+        let sc_cfg = ShortcutConfig::default();
+
+        let mut audit = BranchableAuditLog::new("mini_10x10", 50);
+        let mut win_start = CheckpointData::from_dense(&sim);
+        let mut actions = PackedActions::new();
+        let mut parent: Option<String> = None;
+
+        while sim.terminal.is_none() {
+            let dec = choose_certified_shortcut_dir(&sim, &cycle, &sc_cfg);
+            actions.push(dec.dir);
+            sim.step_with_cycle_ranks(dec.dir, Some(&cycle.rank));
+            if actions.tick_count >= 50 || sim.terminal.is_some() {
+                let nid = audit
+                    .record_window(&bundle_dir, parent.as_deref(), &win_start, &actions, &sim)
+                    .unwrap();
+                parent = Some(nid);
+                win_start = CheckpointData::from_dense(&sim);
+                actions = PackedActions::new();
+            }
+        }
+        assert_eq!(sim.terminal, Some(TerminalReason::VictoryFullBoard));
+
+        let final_ckpt = CheckpointData::from_dense(&sim);
+        write_atomic_bytes(
+            &bundle_dir.join("final_checkpoint.hgckpt"),
+            &final_ckpt.encode_bytes(),
+        )
+        .unwrap();
+
+        let win_arr: Vec<JsonValue> = audit
+            .nodes
+            .values()
+            .map(|n| {
+                json_obj(vec![
+                    ("node_id", JsonValue::String(n.node_id.clone())),
+                    ("start_tick", JsonValue::Number(n.start_tick as f64)),
+                    ("end_tick", JsonValue::Number(n.end_tick as f64)),
+                    (
+                        "start_checkpoint_file",
+                        JsonValue::String(n.start_checkpoint_file.clone()),
+                    ),
+                    ("delta_file", JsonValue::String(n.delta_file.clone())),
+                    (
+                        "start_checkpoint_sha256",
+                        JsonValue::String(n.start_checkpoint_sha256.clone()),
+                    ),
+                    ("delta_sha256", JsonValue::String(n.delta_sha256.clone())),
+                    ("end_digest_hex", JsonValue::String(format!("{:016x}", n.end_digest_u64))),
+                    ("end_body_len", JsonValue::Number(n.end_body_len as f64)),
+                    ("end_foods_eaten", JsonValue::Number(n.end_foods_eaten as f64)),
+                ])
+            })
+            .collect();
+        write_atomic_bytes(
+            &bundle_dir.join("window_index.json"),
+            json_obj(vec![("windows", JsonValue::Array(win_arr))])
+                .to_pretty_string()
+                .as_bytes(),
+        )
+        .unwrap();
+
+        let witness = json_obj(vec![
+            ("width", JsonValue::Number(10.0)),
+            ("height", JsonValue::Number(10.0)),
+            ("topology", JsonValue::String("bounded_wall".to_string())),
+            ("cycle_pattern", JsonValue::String("comb_horizontal".to_string())),
+            ("raw_ticks", JsonValue::Number(sim.raw_ticks as f64)),
+            ("batched_ticks", JsonValue::Number(sim.batched_ticks as f64)),
+            ("total_ticks", JsonValue::Number(sim.tick as f64)),
+            ("foods_eaten", JsonValue::Number(sim.foods_eaten as f64)),
+            ("final_length", JsonValue::Number(sim.body.len() as f64)),
+            ("final_digest_hex", JsonValue::String(format!("{:016x}", sim.fast_digest()))),
+        ]);
+        write_atomic_bytes(
+            &bundle_dir.join("full_fill_witness.json"),
+            witness.to_pretty_string().as_bytes(),
+        )
+        .unwrap();
+
+        let summary = json_obj(vec![
+            ("board_width", JsonValue::Number(10.0)),
+            ("board_height", JsonValue::Number(10.0)),
+            ("topology", JsonValue::String("bounded_wall".to_string())),
+            ("workloads_attempted", JsonValue::Number(1.0)),
+            ("workloads_passed", JsonValue::Number(1.0)),
+            ("workloads_failed", JsonValue::Number(0.0)),
+            ("workloads_timed_out", JsonValue::Number(0.0)),
+            ("all_workloads_passed", JsonValue::Bool(true)),
+            (
+                "workload_results",
+                JsonValue::Array(vec![json_obj(vec![
+                    ("id", JsonValue::String("mini_10x10".to_string())),
+                    ("status", JsonValue::String("passed".to_string())),
+                ])]),
+            ),
+        ]);
+        write_atomic_bytes(
+            &bundle_dir.join("bundle_summary.json"),
+            summary.to_pretty_string().as_bytes(),
+        )
+        .unwrap();
+        write_bundle_manifest(&bundle_dir).unwrap();
+
+        let rep = verify_bundle(&bundle_dir);
+        assert!(rep.passed, "baseline bundle failed: {:?}", rep.failures);
+        assert_eq!(rep.ticks_replayed_against_oracle, sim.tick);
+
+        let neg_rep = run_all_semantic_negative_controls(&bundle_dir, &scratch).unwrap();
+        assert!(
+            neg_rep.all_passed,
+            "negative controls failed: {:?}",
+            neg_rep.cases
+        );
+        assert_eq!(neg_rep.total_controls, 6);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+}

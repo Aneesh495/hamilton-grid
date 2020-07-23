@@ -153,6 +153,23 @@ impl DenseSim {
         initial_dir: Dir,
         track_heatmap: bool,
     ) -> Result<Self, SpecError> {
+        let mut sim = Self::with_initial_body_empty(
+            config,
+            body_tail_to_head,
+            initial_dir,
+            track_heatmap,
+        )?;
+        sim.populate_obstacles();
+        sim.populate_initial_items();
+        Ok(sim)
+    }
+
+    pub fn with_initial_body_empty(
+        config: SimConfig,
+        body_tail_to_head: &[u32],
+        initial_dir: Dir,
+        track_heatmap: bool,
+    ) -> Result<Self, SpecError> {
         config.validate()?;
         if body_tail_to_head.is_empty() {
             return Err(SpecError::InvalidInitialLength(0));
@@ -179,7 +196,7 @@ impl DenseSim {
             body_xor_hash ^= mix64(cell as u64 + 1);
         }
 
-        let mut sim = Self {
+        Ok(Self {
             config,
             occ,
             body,
@@ -199,10 +216,7 @@ impl DenseSim {
             resets: 0,
             terminal: None,
             body_xor_hash,
-        };
-        sim.populate_obstacles();
-        sim.populate_initial_items();
-        Ok(sim)
+        })
     }
 
     fn populate_obstacles(&mut self) {
