@@ -35,6 +35,7 @@ pub struct CheckpointData {
     pub obstacles: Vec<WorldPos>,
     pub pickups: Vec<WorldPos>,
     pub hazards: Vec<WorldPos>,
+    pub free_pool_cells: Vec<u32>,
     pub digest_u64: u64,
 }
 
@@ -60,6 +61,7 @@ impl CheckpointData {
             obstacles: snap.obstacles,
             pickups: snap.pickups,
             hazards: snap.hazards,
+            free_pool_cells: sim.occ.free_pool.free_slice().to_vec(),
             digest_u64: sim.fast_digest(),
         }
     }
@@ -75,23 +77,13 @@ impl CheckpointData {
             .iter()
             .map(|p| GridPos::new(p.x as u32, p.y as u32).to_index(w))
             .collect();
-        let mut sim = DenseSim::with_initial_body(
+        let mut sim = DenseSim::with_initial_body_empty(
             self.config.clone(),
             &body_cells,
             self.current_dir,
             track_heatmap,
         )
         .map_err(|e| format!("restore body failed: {}", e))?;
-
-        // Clear auto-populated items and restore exact checkpoint items
-        for c in 0..(w * h) {
-            if !sim.occ.is_snake(c) && sim.occ.kind(c) != CellKind::Empty {
-                sim.occ.clear_item(c);
-            }
-        }
-        sim.food_cell = None;
-        sim.pickup_cells.clear();
-        sim.hazard_cells.clear();
 
         for &op in &self.obstacles {
             let idx = GridPos::new(op.x as u32, op.y as u32).to_index(w);
@@ -111,6 +103,9 @@ impl CheckpointData {
             let idx = GridPos::new(fp.x as u32, fp.y as u32).to_index(w);
             sim.occ.place_item(idx, CellKind::Food);
             sim.food_cell = Some(idx);
+        }
+        if !self.free_pool_cells.is_empty() || (sim.occ.free_pool.free_count() == 0 && self.free_pool_cells.is_empty()) {
+            sim.occ.free_pool.restore_exact_order(&self.free_pool_cells)?;
         }
 
         sim.rng = DeterministicRng::from_state_words(self.config.rng_kind, self.rng_words);
@@ -175,6 +170,7 @@ impl CheckpointData {
         write_pos_list(&mut payload, &self.obstacles);
         write_pos_list(&mut payload, &self.pickups);
         write_pos_list(&mut payload, &self.hazards);
+        write_delta_varints(&mut payload, &self.free_pool_cells);
 
         let compressed = compress_lossless(&payload);
         let mut frame = Vec::with_capacity(12 + compressed.len());
@@ -293,6 +289,7 @@ impl CheckpointData {
         let obstacles = read_pos_list(&mut r)?;
         let pickups = read_pos_list(&mut r)?;
         let hazards = read_pos_list(&mut r)?;
+        let free_pool_cells = read_delta_varints(&mut r)?;
 
         Ok(Self {
             config: SimConfig {
@@ -332,6 +329,7 @@ impl CheckpointData {
             obstacles,
             pickups,
             hazards,
+            free_pool_cells,
             digest_u64,
         })
     }
@@ -434,6 +432,62 @@ fn read_pos_list(r: &mut ByteReader<'_>) -> Result<Vec<WorldPos>, String> {
     let mut out = Vec::with_capacity(count);
     for _ in 0..count {
         out.push(WorldPos::new(r.read_i64()?, r.read_i64()?));
+    }
+    Ok(out)
+}
+
+fn write_uvarint(out: &mut Vec<u8>, mut v: u64) {
+    while v >= 0x80 {
+        out.push(((v as u8) & 0x7f) | 0x80);
+        v >>= 7;
+    }
+    out.push(v as u8);
+}
+
+fn read_uvarint(r: &mut ByteReader<'_>) -> Result<u64, String> {
+    let mut acc = 0u64;
+    let mut shift = 0u32;
+    loop {
+        let b = r.read_u8()?;
+        acc |= ((b & 0x7f) as u64) << shift;
+        if (b & 0x80) == 0 {
+            return Ok(acc);
+        }
+        shift += 7;
+        if shift >= 64 {
+            return Err("varint overflow".to_string());
+        }
+    }
+}
+
+fn write_delta_varints(out: &mut Vec<u8>, cells: &[u32]) {
+    out.extend_from_slice(&(cells.len() as u32).to_le_bytes());
+    let mut prev: i64 = 0;
+    for &c in cells {
+        let cur = c as i64;
+        let diff = cur - prev;
+        let zz = ((diff << 1) ^ (diff >> 63)) as u64;
+        write_uvarint(out, zz);
+        prev = cur;
+    }
+}
+
+fn read_delta_varints(r: &mut ByteReader<'_>) -> Result<Vec<u32>, String> {
+    let count = r.read_u32()? as usize;
+    if count > 16_777_216 {
+        return Err(format!("free_pool_cells count {} exceeds cap", count));
+    }
+    let mut out = Vec::with_capacity(count);
+    let mut prev: i64 = 0;
+    for _ in 0..count {
+        let zz = read_uvarint(r)?;
+        let diff = ((zz >> 1) as i64) ^ (-((zz & 1) as i64));
+        let cur = prev + diff;
+        if cur < 0 || cur > u32::MAX as i64 {
+            return Err("decoded free cell out of u32 bounds".to_string());
+        }
+        out.push(cur as u32);
+        prev = cur;
     }
     Ok(out)
 }

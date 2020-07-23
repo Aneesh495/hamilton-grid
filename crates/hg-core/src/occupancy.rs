@@ -231,6 +231,23 @@ impl SwapFreePool {
         &self.cells[..self.free_count as usize]
     }
 
+    pub fn restore_exact_order(&mut self, ordered_free: &[u32]) -> Result<(), String> {
+        let cap = self.pos.len();
+        if ordered_free.len() > cap {
+            return Err("ordered_free exceeds pool capacity".to_string());
+        }
+        self.pos.fill(NOT_IN_FREE_POOL);
+        for (i, &cell) in ordered_free.iter().enumerate() {
+            if (cell as usize) >= cap || self.pos[cell as usize] != NOT_IN_FREE_POOL {
+                return Err(format!("invalid or duplicate free cell {}", cell));
+            }
+            self.cells[i] = cell;
+            self.pos[cell as usize] = i as u32;
+        }
+        self.free_count = ordered_free.len() as u32;
+        Ok(())
+    }
+
     pub fn byte_size(&self) -> usize {
         (self.cells.len() + self.pos.len()) * std::mem::size_of::<u32>()
     }
