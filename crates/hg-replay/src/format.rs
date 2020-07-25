@@ -71,7 +71,6 @@ impl CheckpointData {
             .validate()
             .map_err(|e| format!("invalid checkpoint config: {}", e))?;
         let w = self.config.width;
-        let h = self.config.height;
         let body_cells: Vec<u32> = self
             .body_tail_to_head
             .iter()
