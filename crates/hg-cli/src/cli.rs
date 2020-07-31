@@ -1,0 +1,198 @@
+//! Zero-dependency CLI argument parser and command dispatcher for Hamilton Grid.
+
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone)]
+pub enum Command {
+    Doctor,
+    CycleTest {
+        out: String,
+    },
+    FullFill {
+        width: u32,
+        height: u32,
+        seed: u64,
+        out_dir: String,
+        pattern: String,
+    },
+    Bench {
+        out: String,
+        seed: u64,
+    },
+    Soak {
+        duration_secs: u64,
+        out_dir: String,
+        seed: u64,
+    },
+    Acceptance {
+        out_dir: String,
+        soak_secs: u64,
+    },
+    Verify {
+        bundle: String,
+        out: String,
+    },
+    NegControls {
+        bundle: String,
+        out: String,
+    },
+    Serve {
+        host: String,
+        port: u16,
+        web_dir: String,
+        evidence_dir: String,
+    },
+    GoldenVectors {
+        out: String,
+    },
+    Help,
+}
+
+pub fn parse_args(args: &[String]) -> Result<Command, String> {
+    if args.len() <= 1 {
+        return Ok(Command::Help);
+    }
+    let sub = args[1].as_str();
+    if sub == "--help" || sub == "-h" || sub == "help" {
+        return Ok(Command::Help);
+    }
+
+    let mut kv: BTreeMap<String, String> = BTreeMap::new();
+    let mut i = 2usize;
+    while i < args.len() {
+        let arg = &args[i];
+        if !arg.starts_with("--") {
+            return Err(format!("unexpected positional argument: {}", arg));
+        }
+        let key = arg.trim_start_matches("--").to_string();
+        if i + 1 >= args.len() {
+            return Err(format!("missing value for flag --{}", key));
+        }
+        kv.insert(key, args[i + 1].clone());
+        i += 2;
+    }
+
+    match sub {
+        "doctor" => Ok(Command::Doctor),
+        "cycle-test" => Ok(Command::CycleTest {
+            out: kv
+                .get("out")
+                .cloned()
+                .unwrap_or_else(|| "evidence/cycle_test_report.json".to_string()),
+        }),
+        "full-fill" => Ok(Command::FullFill {
+            width: parse_u32(&kv, "width", 1000)?,
+            height: parse_u32(&kv, "height", 1000)?,
+            seed: parse_u64(&kv, "seed", 20261213)?,
+            out_dir: kv
+                .get("out-dir")
+                .cloned()
+                .unwrap_or_else(|| "evidence/full_fill".to_string()),
+            pattern: kv
+                .get("pattern")
+                .cloned()
+                .unwrap_or_else(|| "comb_horizontal".to_string()),
+        }),
+        "bench" => Ok(Command::Bench {
+            out: kv
+                .get("out")
+                .cloned()
+                .unwrap_or_else(|| "evidence/bench_report.json".to_string()),
+            seed: parse_u64(&kv, "seed", 20261213)?,
+        }),
+        "soak" => Ok(Command::Soak {
+            duration_secs: parse_u64(&kv, "duration-secs", 120)?,
+            out_dir: kv
+                .get("out-dir")
+                .cloned()
+                .unwrap_or_else(|| "evidence/soak_pilot".to_string()),
+            seed: parse_u64(&kv, "seed", 20261213)?,
+        }),
+        "acceptance" => Ok(Command::Acceptance {
+            out_dir: kv
+                .get("out-dir")
+                .cloned()
+                .unwrap_or_else(|| "evidence/acceptance_bundle".to_string()),
+            soak_secs: parse_u64(&kv, "soak-secs", 60)?,
+        }),
+        "verify" => Ok(Command::Verify {
+            bundle: kv
+                .get("bundle")
+                .cloned()
+                .unwrap_or_else(|| "evidence/acceptance_bundle".to_string()),
+            out: kv
+                .get("out")
+                .cloned()
+                .unwrap_or_else(|| "evidence/verification_report.json".to_string()),
+        }),
+        "neg-controls" => Ok(Command::NegControls {
+            bundle: kv
+                .get("bundle")
+                .cloned()
+                .unwrap_or_else(|| "evidence/acceptance_bundle".to_string()),
+            out: kv
+                .get("out")
+                .cloned()
+                .unwrap_or_else(|| "evidence/neg_controls_report.json".to_string()),
+        }),
+        "serve" => Ok(Command::Serve {
+            host: kv
+                .get("host")
+                .cloned()
+                .unwrap_or_else(|| "127.0.0.1".to_string()),
+            port: parse_u32(&kv, "port", 8787)? as u16,
+            web_dir: kv
+                .get("web-dir")
+                .cloned()
+                .unwrap_or_else(|| "web".to_string()),
+            evidence_dir: kv
+                .get("evidence-dir")
+                .cloned()
+                .unwrap_or_else(|| "evidence".to_string()),
+        }),
+        "golden-vectors" => Ok(Command::GoldenVectors {
+            out: kv
+                .get("out")
+                .cloned()
+                .unwrap_or_else(|| "evidence/golden_vectors.json".to_string()),
+        }),
+        other => Err(format!("unknown subcommand: {}", other)),
+    }
+}
+
+fn parse_u32(kv: &BTreeMap<String, String>, key: &str, default: u32) -> Result<u32, String> {
+    match kv.get(key) {
+        Some(v) => v
+            .parse::<u32>()
+            .map_err(|e| format!("invalid --{} {}: {}", key, v, e)),
+        None => Ok(default),
+    }
+}
+
+fn parse_u64(kv: &BTreeMap<String, String>, key: &str, default: u64) -> Result<u64, String> {
+    match kv.get(key) {
+        Some(v) => v
+            .parse::<u64>()
+            .map_err(|e| format!("invalid --{} {}: {}", key, v, e)),
+        None => Ok(default),
+    }
+}
+
+pub fn print_help() {
+    println!(
+        "hamilton-grid {} ({})
+Usage:
+  hamilton-grid doctor
+  hamilton-grid cycle-test [--out PATH]
+  hamilton-grid full-fill [--width N] [--height N] [--seed S] [--pattern P] [--out-dir DIR]
+  hamilton-grid bench [--out PATH] [--seed S]
+  hamilton-grid soak [--duration-secs N] [--seed S] [--out-dir DIR]
+  hamilton-grid acceptance [--out-dir DIR] [--soak-secs N]
+  hamilton-grid verify [--bundle DIR] [--out PATH]
+  hamilton-grid neg-controls [--bundle DIR] [--out PATH]
+  hamilton-grid serve [--host ADDR] [--port P] [--web-dir DIR] [--evidence-dir DIR]
+  hamilton-grid golden-vectors [--out PATH]",
+        env!("CARGO_PKG_VERSION"),
+        hg_core::SIM_SPEC_TAG
+    );
+}
