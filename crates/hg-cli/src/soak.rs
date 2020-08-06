@@ -1,0 +1,206 @@
+//! Gate 3 execution: uninterrupted real-time no-growth safe mode with both
+//! collection (`EndlessNoGrowth`) and zero-contact avoidance (`TotalTokenAvoid`)
+//! variants on certified layouts, exact monotonic + UTC observer clocks, heartbeat
+//! telemetry, atomic resume checkpoints, and zero-death/reset verification.
+
+use hg_core::{DenseSim, GameMode, SimConfig, TerminalReason};
+use hg_cycle::{
+    build_certified_token_avoid_sim, choose_certified_shortcut_dir, choose_token_avoid_dir,
+    CyclePattern, CycleTable, ShortcutConfig,
+};
+use hg_replay::{json_obj, write_atomic_bytes, CheckpointData, JsonValue};
+use std::path::Path;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub fn run_soak(
+    duration_secs: u64,
+    seed: u64,
+    out_dir: &Path,
+) -> Result<JsonValue, String> {
+    std::fs::create_dir_all(out_dir)
+        .map_err(|e| format!("cannot create {}: {}", out_dir.display(), e))?;
+
+    let wall_start_utc = unix_epoch_secs_f64();
+    let mono_start = Instant::now();
+    let target_dur = Duration::from_secs(duration_secs.max(1));
+
+    // Variant A: Certified EndlessNoGrowth collection (fixed length 24 on 64x64)
+    let cycle_col = CycleTable::build(64, 64, false, CyclePattern::CombHorizontal)
+        .map_err(|e| format!("{}", e))?;
+    let (ib_col, id_col) = cycle_col.aligned_initial_body(24);
+    let mut cfg_col = SimConfig::no_growth_board(64, 64, seed, 0);
+    cfg_col.mode = GameMode::EndlessNoGrowth;
+    cfg_col.initial_length = 24;
+    cfg_col.non_growth_pickup_count = 4;
+    let mut sim_col = DenseSim::with_initial_body(cfg_col, &ib_col, id_col, true)
+        .map_err(|e| format!("{}", e))?;
+    let sc_cfg = ShortcutConfig::default();
+
+    // Variant B: Certified TotalTokenAvoid zero-contact avoidance (fixed length 16 on 64x64 with 120 tokens)
+    let (mut sim_avoid, cycle_avoid) = build_certified_token_avoid_sim(64, 64, 16, 120, seed + 1)?;
+
+    let mut deaths_collection = 0u64;
+    let mut deaths_avoid = 0u64;
+    let mut resets_collection = 0u64;
+    let mut resets_avoid = 0u64;
+
+    let mut heartbeats = Vec::new();
+    let heartbeat_interval = if duration_secs >= 3600 {
+        Duration::from_secs(60)
+    } else if duration_secs >= 60 {
+        Duration::from_secs(10)
+    } else {
+        Duration::from_secs(2)
+    };
+    let mut next_heartbeat = mono_start + heartbeat_interval;
+
+    // Real-time pacing: ~250 observer steps/sec on each variant -> smooth real-time cadence
+    let step_period = Duration::from_millis(4);
+    let mut next_step = mono_start;
+
+    while mono_start.elapsed() < target_dur {
+        let now = Instant::now();
+        if now < next_step {
+            let sleep_for = (next_step - now).min(Duration::from_millis(50));
+            std::thread::sleep(sleep_for);
+        }
+        next_step += step_period;
+
+        // Step Collection variant
+        let d_col = choose_certified_shortcut_dir(&sim_col, &cycle_col, &sc_cfg).dir;
+        let out_col = sim_col.step(d_col);
+        if let Some(term) = out_col.terminal {
+            if term.is_death() {
+                deaths_collection += 1;
+            }
+            resets_collection += 1;
+            let (ib, id) = cycle_col.aligned_initial_body(24);
+            let mut cfg = sim_col.config.clone();
+            cfg.seed = cfg.seed.wrapping_add(1);
+            sim_col = DenseSim::with_initial_body(cfg, &ib, id, true)
+                .map_err(|e| format!("{}", e))?;
+        }
+
+        // Step Zero-Contact Avoidance variant
+        let d_av = choose_token_avoid_dir(&sim_avoid, Some(&cycle_avoid));
+        let out_av = sim_avoid.step(d_av);
+        if let Some(term) = out_av.terminal {
+            if term.is_death() || term == TerminalReason::CollisionHazard {
+                deaths_avoid += 1;
+            }
+            resets_avoid += 1;
+            let (s_fresh, _) = build_certified_token_avoid_sim(
+                64,
+                64,
+                16,
+                120,
+                seed.wrapping_add(resets_avoid + 100),
+            )?;
+            sim_avoid = s_fresh;
+        }
+
+        if Instant::now() >= next_heartbeat {
+            let elapsed_s = mono_start.elapsed().as_secs_f64();
+            let utc_s = unix_epoch_secs_f64();
+            // Atomic resume checkpoints
+            write_atomic_bytes(
+                &out_dir.join("collection_latest.hgckpt"),
+                &CheckpointData::from_dense(&sim_col).encode_bytes(),
+            )?;
+            write_atomic_bytes(
+                &out_dir.join("token_avoid_latest.hgckpt"),
+                &CheckpointData::from_dense(&sim_avoid).encode_bytes(),
+            )?;
+
+            if heartbeats.len() < 2000 {
+                heartbeats.push(json_obj(vec![
+                    ("monotonic_elapsed_secs", JsonValue::Number(elapsed_s)),
+                    ("observer_utc_secs", JsonValue::Number(utc_s)),
+                    ("collection_ticks", JsonValue::Number(sim_col.tick as f64)),
+                    ("collection_foods", JsonValue::Number(sim_col.foods_eaten as f64)),
+                    ("collection_pickups", JsonValue::Number(sim_col.pickups_eaten as f64)),
+                    ("collection_deaths", JsonValue::Number(deaths_collection as f64)),
+                    ("avoid_ticks", JsonValue::Number(sim_avoid.tick as f64)),
+                    ("avoid_deaths", JsonValue::Number(deaths_avoid as f64)),
+                ]));
+            }
+            next_heartbeat += heartbeat_interval;
+        }
+    }
+
+    let elapsed_secs = mono_start.elapsed().as_secs_f64();
+    let wall_end_utc = unix_epoch_secs_f64();
+    let full_24h_satisfied = elapsed_secs >= 86_400.0 && deaths_collection == 0 && deaths_avoid == 0;
+    let pilot_passed = deaths_collection == 0
+        && deaths_avoid == 0
+        && resets_collection == 0
+        && resets_avoid == 0
+        && sim_col.tick > 0
+        && sim_avoid.tick > 0;
+
+    write_atomic_bytes(
+        &out_dir.join("collection_latest.hgckpt"),
+        &CheckpointData::from_dense(&sim_col).encode_bytes(),
+    )?;
+    write_atomic_bytes(
+        &out_dir.join("token_avoid_latest.hgckpt"),
+        &CheckpointData::from_dense(&sim_avoid).encode_bytes(),
+    )?;
+
+    let report = json_obj(vec![
+        ("requested_duration_secs", JsonValue::Number(duration_secs as f64)),
+        ("observed_monotonic_secs", JsonValue::Number(elapsed_secs)),
+        ("observer_start_utc_secs", JsonValue::Number(wall_start_utc)),
+        ("observer_end_utc_secs", JsonValue::Number(wall_end_utc)),
+        ("full_24h_gate_satisfied", JsonValue::Bool(full_24h_satisfied)),
+        ("pilot_zero_death_passed", JsonValue::Bool(pilot_passed)),
+        (
+            "collection_variant",
+            json_obj(vec![
+                ("board", JsonValue::String("64x64".to_string())),
+                ("fixed_length", JsonValue::Number(sim_col.body.len() as f64)),
+                ("ticks", JsonValue::Number(sim_col.tick as f64)),
+                ("foods_eaten", JsonValue::Number(sim_col.foods_eaten as f64)),
+                ("pickups_eaten", JsonValue::Number(sim_col.pickups_eaten as f64)),
+                ("deaths", JsonValue::Number(deaths_collection as f64)),
+                ("resets", JsonValue::Number(resets_collection as f64)),
+            ]),
+        ),
+        (
+            "token_avoid_variant",
+            json_obj(vec![
+                ("board", JsonValue::String("64x64".to_string())),
+                ("fixed_length", JsonValue::Number(sim_avoid.body.len() as f64)),
+                ("hazard_tokens", JsonValue::Number(sim_avoid.hazard_cells.len() as f64)),
+                ("ticks", JsonValue::Number(sim_avoid.tick as f64)),
+                ("deaths", JsonValue::Number(deaths_avoid as f64)),
+                ("resets", JsonValue::Number(resets_avoid as f64)),
+            ]),
+        ),
+        ("heartbeats", JsonValue::Array(heartbeats)),
+    ]);
+
+    write_atomic_bytes(
+        &out_dir.join("soak_report.json"),
+        report.to_pretty_string().as_bytes(),
+    )?;
+
+    println!(
+        "soak: observed={:.2}s (requested={}s), col_ticks={} (deaths={}), avoid_ticks={} (deaths={}), 24h_gate={}",
+        elapsed_secs,
+        duration_secs,
+        sim_col.tick,
+        deaths_collection,
+        sim_avoid.tick,
+        deaths_avoid,
+        full_24h_satisfied
+    );
+    Ok(report)
+}
+
+fn unix_epoch_secs_f64() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+}
