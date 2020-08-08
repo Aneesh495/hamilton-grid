@@ -1,3 +1,136 @@
-fn main() {
-    println!("hamilton-grid {} ({})", env!("CARGO_PKG_VERSION"), hg_core::SPEC_VERSION);
+mod acceptance;
+mod bench;
+mod cli;
+mod cycle_test;
+mod doctor;
+mod full_fill;
+mod golden;
+mod render_ppm;
+mod server;
+mod soak;
+
+use cli::{parse_args, print_help, Command};
+use hg_cycle::CyclePattern;
+use hg_replay::write_atomic_bytes;
+use hg_verify::{run_all_semantic_negative_controls, verify_bundle};
+use std::path::Path;
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().collect();
+    let cmd = match parse_args(&args) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("argument error: {}", e);
+            print_help();
+            return ExitCode::from(2);
+        }
+    };
+
+    let repo_root = std::env::current_dir().unwrap_or_else(|_| Path::new(".").to_path_buf());
+
+    let res = match cmd {
+        Command::Help => {
+            print_help();
+            Ok(())
+        }
+        Command::Doctor => doctor::run_doctor(&repo_root),
+        Command::CycleTest { out } => cycle_test::run_cycle_test(Path::new(&out)).map(|_| ()),
+        Command::FullFill {
+            width,
+            height,
+            seed,
+            out_dir,
+            pattern,
+        } => {
+            let pat = match CyclePattern::from_str(&pattern) {
+                Some(p) => p,
+                None => {
+                    eprintln!("unknown pattern: {}", pattern);
+                    return ExitCode::from(2);
+                }
+            };
+            full_fill::run_full_fill_and_workloads(
+                &repo_root,
+                width,
+                height,
+                seed,
+                pat,
+                Path::new(&out_dir),
+            )
+            .map(|_| ())
+        }
+        Command::Bench { out, seed } => bench::run_bench(&repo_root, Path::new(&out), seed).map(|_| ()),
+        Command::Soak {
+            duration_secs,
+            out_dir,
+            seed,
+        } => soak::run_soak(duration_secs, seed, Path::new(&out_dir)).map(|_| ()),
+        Command::Acceptance { out_dir, soak_secs } => {
+            acceptance::run_acceptance(&repo_root, Path::new(&out_dir), soak_secs)
+        }
+        Command::Verify { bundle, out } => {
+            let rep = verify_bundle(Path::new(&bundle));
+            let write_res =
+                write_atomic_bytes(Path::new(&out), rep.to_json().to_pretty_string().as_bytes());
+            if let Err(e) = write_res {
+                Err(e)
+            } else if !rep.passed {
+                for f in &rep.failures {
+                    eprintln!("VERIFY REJECT [{}]: {}", f.code.as_str(), f.detail);
+                }
+                Err("verification failed".to_string())
+            } else {
+                println!(
+                    "verify passed: files={}, windows={}, oracle_ticks={}, final_cells={}",
+                    rep.manifest_files_verified,
+                    rep.windows_replayed,
+                    rep.ticks_replayed_against_oracle,
+                    rep.final_board_cells_verified
+                );
+                Ok(())
+            }
+        }
+        Command::NegControls { bundle, out } => {
+            let scratch = Path::new(&bundle)
+                .parent()
+                .unwrap_or(Path::new("."))
+                .join("neg_scratch_cli");
+            match run_all_semantic_negative_controls(Path::new(&bundle), &scratch) {
+                Ok(rep) => {
+                    let _ = std::fs::remove_dir_all(&scratch);
+                    if let Err(e) =
+                        write_atomic_bytes(Path::new(&out), rep.to_json().to_pretty_string().as_bytes())
+                    {
+                        Err(e)
+                    } else if !rep.all_passed {
+                        Err("one or more negative controls failed to reject".to_string())
+                    } else {
+                        println!(
+                            "neg-controls passed: {}/{} semantic mutations rejected",
+                            rep.passed_controls, rep.total_controls
+                        );
+                        Ok(())
+                    }
+                }
+                Err(e) => {
+                    let _ = std::fs::remove_dir_all(&scratch);
+                    Err(e)
+                }
+            }
+        }
+        Command::Serve {
+            host,
+            port,
+            web_dir,
+            evidence_dir,
+        } => server::run_server(&host, port, Path::new(&web_dir), Path::new(&evidence_dir)),
+        Command::GoldenVectors { out } => golden::export_golden_vectors(Path::new(&out)),
+    };
+
+    if let Err(e) = res {
+        eprintln!("error: {}", e);
+        return ExitCode::from(1);
+    }
+    ExitCode::SUCCESS
 }
