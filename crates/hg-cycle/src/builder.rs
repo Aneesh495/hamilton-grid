@@ -83,6 +83,7 @@ pub struct CycleTable {
     pub cycle: Vec<u32>,
     pub rank: Vec<u32>,
     pub next_dir: Vec<u8>,
+    pub prefix_turns: Vec<u64>,
 }
 
 impl CycleTable {
@@ -139,6 +140,14 @@ impl CycleTable {
             next_dir[a as usize] = d.to_bits();
         }
 
+        let mut prefix_turns = vec![0u64; n + 1];
+        for i in 0..n {
+            let prev_d = next_dir[cycle[(i + n - 1) % n] as usize];
+            let cur_d = next_dir[cycle[i] as usize];
+            let turn = if cur_d != prev_d { 1u64 } else { 0u64 };
+            prefix_turns[i + 1] = prefix_turns[i] + turn;
+        }
+
         Ok(Self {
             width,
             height,
@@ -147,6 +156,7 @@ impl CycleTable {
             cycle,
             rank,
             next_dir,
+            prefix_turns,
         })
     }
 
@@ -188,7 +198,27 @@ impl CycleTable {
     }
 
     pub fn byte_size(&self) -> usize {
-        self.cycle.len() * 4 + self.rank.len() * 4 + self.next_dir.len()
+        self.cycle.len() * 4 + self.rank.len() * 4 + self.next_dir.len() + self.prefix_turns.len() * 8
+    }
+
+    /// Exact number of direction turns incurred when taking `steps` consecutive pure-cycle
+    /// steps starting from `from_rank` (assuming `current_dir` matches the incoming direction).
+    #[inline]
+    pub fn turns_for_steps(&self, from_rank: usize, steps: u64) -> u64 {
+        let n = self.cycle.len() as u64;
+        if steps == 0 || n == 0 {
+            return 0;
+        }
+        let full_laps = steps / n;
+        let rem = (steps % n) as usize;
+        let lap_turns = self.prefix_turns[self.cycle.len()];
+        let end_r = from_rank + rem;
+        let rem_turns = if end_r <= self.cycle.len() {
+            self.prefix_turns[end_r] - self.prefix_turns[from_rank]
+        } else {
+            (lap_turns - self.prefix_turns[from_rank]) + self.prefix_turns[end_r - self.cycle.len()]
+        };
+        full_laps * lap_turns + rem_turns
     }
 }
 
