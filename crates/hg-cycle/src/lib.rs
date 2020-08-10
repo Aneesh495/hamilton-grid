@@ -1,6 +1,7 @@
 //! Hamiltonian cycle construction, topological verification, safe shortcutting,
 //! parity/obstacle graph solvers, and competitive fallback routing policies.
 
+pub mod batch_fill;
 pub mod builder;
 pub mod checker;
 pub mod competitive;
@@ -8,6 +9,10 @@ pub mod graph_solver;
 pub mod shortcut;
 pub mod workload;
 
+pub use batch_fill::{
+    flush_to_contiguous_cycle, is_body_contiguous_on_cycle, verify_contiguous_batch_against_raw,
+    ContiguousBatchRunner,
+};
 pub use builder::{CycleBuildError, CyclePattern, CycleTable};
 pub use checker::{
     exhaustive_tiny_state_walk, verify_cycle_certificate, verify_monotone_body_order,
@@ -177,5 +182,30 @@ mod tests {
             assert_eq!(out.terminal, None, "hit hazard or self at tick {}", sim.tick);
         }
         assert_eq!(sim.body.len(), 5);
+    }
+
+    #[test]
+    fn test_contiguous_batch_runner_matches_raw_step_and_turns() {
+        let cycle = CycleTable::build(16, 16, false, CyclePattern::CombHorizontal).unwrap();
+        let (ib, id) = cycle.aligned_initial_body(4);
+        let cfg = SimConfig::standard_board(16, 16, 31415);
+        let sim = DenseSim::with_initial_body(cfg, &ib, id, false).unwrap();
+        assert!(is_body_contiguous_on_cycle(&sim, &cycle));
+
+        let skipped = verify_contiguous_batch_against_raw(&sim, &cycle).unwrap();
+        assert!(skipped >= 1, "expected skip >= 1, got {}", skipped);
+
+        // Full 16x16 batch fill to VictoryFullBoard
+        let mut runner = ContiguousBatchRunner::from_contiguous_sim(&sim, &cycle).unwrap();
+        while runner.terminal.is_none() {
+            runner.advance_to_next_food(&cycle).unwrap();
+        }
+        assert_eq!(runner.terminal, Some(TerminalReason::VictoryFullBoard));
+        assert_eq!(runner.len, 256);
+        let mat = runner
+            .materialize_dense_sim(SimConfig::standard_board(16, 16, 31415), &cycle, true)
+            .unwrap();
+        assert_eq!(mat.body.len(), 256);
+        assert_eq!(mat.terminal, Some(TerminalReason::VictoryFullBoard));
     }
 }

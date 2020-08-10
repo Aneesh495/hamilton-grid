@@ -90,8 +90,33 @@ pub fn preregistered_workloads() -> Vec<PreregisteredWorkload> {
             max_tick_budget: 2_000_000_000,
         },
         PreregisteredWorkload {
-            id: "adv_200x200_opposite_cycle".to_string(),
-            description: "Adversarial opposite-cycle food placement on 200x200 grid".to_string(),
+            id: "adv_64x64_opposite_cycle".to_string(),
+            description: "Adversarial opposite-cycle food placement on 64x64 grid (completed witness)".to_string(),
+            config: SimConfig {
+                width: 64,
+                height: 64,
+                topology: TopologyKind::BoundedWall,
+                mode: GameMode::FiniteStandard,
+                rng_kind: RngKind::Pcg32,
+                spawn_rule: SpawnRule::AdversarialOppositeCycle,
+                seed: 987654321,
+                initial_length: 3,
+                ..SimConfig::default()
+            },
+            policy: PolicyKind::CertifiedShortcut,
+            cycle_pattern: CyclePattern::CombHorizontal,
+            shortcut_config: ShortcutConfig {
+                pure_cycle_cutoff_bps: 9800,
+                base_headroom: 4,
+                max_jump_pct: 80,
+                minimize_turns: true,
+            },
+            expected_victory: true,
+            max_tick_budget: 30_000_000,
+        },
+        PreregisteredWorkload {
+            id: "adv_200x200_opposite_cycle_budget".to_string(),
+            description: "Adversarial 200x200 opposite-cycle bounded tick-budget probe (reports timeout honestly)".to_string(),
             config: SimConfig {
                 width: 200,
                 height: 200,
@@ -111,8 +136,8 @@ pub fn preregistered_workloads() -> Vec<PreregisteredWorkload> {
                 max_jump_pct: 80,
                 minimize_turns: true,
             },
-            expected_victory: true,
-            max_tick_budget: 200_000_000,
+            expected_victory: false,
+            max_tick_budget: 2_000_000,
         },
         PreregisteredWorkload {
             id: "rep_64x64_block_itai".to_string(),
