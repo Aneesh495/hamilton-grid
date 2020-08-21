@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hamilton Grid - Certified 1000x1000 Simulation &amp; Routing Engine</title>
+  <link rel="stylesheet" href="styles/main.css" />
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="dot-beacon"></span>
+        <h1>Hamilton Grid</h1>
+        <span class="tag">SimSpecV1</span>
+      </div>
+      <div class="top-actions">
+        <label>Preset
+          <select id="sel-preset">
+            <option value="lead_1000x1000" selected>1000x1000 Showcase (1M cells)</option>
+            <option value="certified_64x64">64x64 Certified Full-Fill</option>
+            <option value="playable_32x32">32x32 Manual Play</option>
+            <option value="endless_rerun_32x32">32x32 Endless Rerun</option>
+            <option value="no_growth_32x32">32x32 No-Growth Course</option>
+            <option value="token_avoid_32x32">32x32 Total-Token-Avoid</option>
+            <option value="odd_blocked_15x15">15x15 Odd Blocked (A* Fallback)</option>
+            <option value="infinite_arena">Infinite Non-Finite Arena</option>
+          </select>
+        </label>
+        <label>Theme
+          <select id="sel-theme">
+            <option value="obsidian" selected>Obsidian Phosphor</option>
+            <option value="blueprint">Blueprint Amber</option>
+            <option value="solaris">Solaris Ivory</option>
+            <option value="thermal">Thermal Slate</option>
+          </select>
+        </label>
+        <button id="btn-audio" class="btn">Audio: Off</button>
+      </div>
+    </header>
+
+    <div id="status-banner" class="banner ok">Ready. Use WASD/Arrows for manual control, scroll to zoom, drag to pan.</div>
+
+    <main class="workspace">
+      <aside class="panel controls-panel">
+        <section>
+          <h2>Execution Controls</h2>
+          <div class="btn-row">
+            <button id="btn-play-pause" class="btn primary">Pause</button>
+            <button id="btn-step" class="btn">Step</button>
+            <button id="btn-reset" class="btn">Reset</button>
+          </div>
+          <label class="range-label">Fast-Forward: <span id="lbl-speed">800 steps/frame</span>
+            <input id="range-speed" type="range" min="0" max="5" step="0.1" value="2.9" />
+          </label>
+          <div class="btn-row">
+            <button id="btn-zoom-in" class="btn">Zoom +</button>
+            <button id="btn-zoom-out" class="btn">Zoom -</button>
+            <button id="btn-fit" class="btn">Fit Grid</button>
+          </div>
+          <div class="toggles">
+            <label><input type="checkbox" id="chk-heatmap" checked /> Heatmap</label>
+            <label><input type="checkbox" id="chk-cycle" checked /> Cycle Overlay</label>
+            <label><input type="checkbox" id="chk-shortcuts" checked /> Shortcut Arcs</label>
+            <label><input type="checkbox" id="chk-follow" /> Follow Head</label>
+          </div>
+        </section>
+
+        <section>
+          <h2>Policy &amp; Topology</h2>
+          <label>Routing Policy
+            <select id="sel-policy">
+              <option value="certified_shortcut">Certified Safe Shortcut</option>
+              <option value="pure_cycle">Pure Hamiltonian Cycle</option>
+              <option value="tail_safe_astar">Tail-Safe A* (Competitive)</option>
+              <option value="token_avoid_certified">Token-Avoid Certified</option>
+              <option value="manual">Manual Player Control</option>
+            </select>
+          </label>
+          <label>Cycle Geometry
+            <select id="sel-pattern">
+              <option value="comb_horizontal">Comb Horizontal</option>
+              <option value="comb_vertical">Comb Vertical</option>
+              <option value="concentric_spiral">Concentric Spiral</option>
+              <option value="block_quad_itai">Itai 2x2 Block Quad</option>
+              <option value="torus_strip">Torus Strip</option>
+            </select>
+          </label>
+          <div class="grid2">
+            <label>Width <input id="inp-width" type="number" value="1000" min="2" max="2000" /></label>
+            <label>Height <input id="inp-height" type="number" value="1000" min="2" max="2000" /></label>
+          </div>
+          <label>Seed <input id="inp-seed" type="text" value="20261213" /></label>
+          <div class="grid2">
+            <label>Topology
+              <select id="sel-topology">
+                <option value="bounded_wall">Bounded Wall</option>
+                <option value="torus_wrap">Torus Wrap</option>
+                <option value="blocked_graph">Blocked Graph</option>
+                <option value="infinite_chunked">Infinite Chunked</option>
+              </select>
+            </label>
+            <label>Mode
+              <select id="sel-mode">
+                <option value="finite_standard">Finite Standard</option>
+                <option value="endless_rerun">Endless Rerun</option>
+                <option value="endless_no_growth">No-Growth Course</option>
+                <option value="total_token_avoid">Total-Token-Avoid</option>
+                <option value="infinite_arena">Infinite Arena</option>
+              </select>
+            </label>
+          </div>
+          <label>Obstacles
+            <select id="sel-obstacle">
+              <option value="none">None</option>
+              <option value="symmetric_pillars">Symmetric Pillars</option>
+              <option value="cross_gates">Cross Gates</option>
+              <option value="deterministic_sparse">Deterministic Sparse</option>
+            </select>
+          </label>
+          <button id="btn-apply-custom" class="btn accent">Apply Custom Board</button>
+        </section>
+
+        <section>
+          <h2>Manual D-Pad</h2>
+          <div class="dpad">
+            <div></div><button id="dpad-up" class="btn">U</button><div></div>
+            <button id="dpad-left" class="btn">L</button><button id="dpad-down" class="btn">D</button><button id="dpad-right" class="btn">R</button>
+          </div>
+        </section>
+      </aside>
+
+      <section id="canvas-stage" class="stage">
+        <canvas id="grid-canvas"></canvas>
+        <canvas id="overlay-canvas"></canvas>
+      </section>
+
+      <aside id="inspector-drawer" class="panel telemetry-panel">
+        <section>
+          <h2>Live Telemetry</h2>
+          <div class="hud-grid">
+            <div class="stat"><span class="k">Status</span><span id="hud-status" class="v">RUNNING</span></div>
+            <div class="stat"><span class="k">Tick</span><span id="hud-tick" class="v">0</span></div>
+            <div class="stat"><span class="k">Length</span><span id="hud-length" class="v">3</span></div>
+            <div class="stat"><span class="k">Occupancy</span><span id="hud-occ" class="v">0.00%</span></div>
+            <div class="stat"><span class="k">Food Eaten</span><span id="hud-food" class="v">0</span></div>
+            <div class="stat"><span class="k">Shortcuts</span><span id="hud-shortcuts" class="v">0</span></div>
+            <div class="stat"><span class="k">Resets / Deaths</span><span id="hud-resets" class="v">0 / 0</span></div>
+            <div class="stat"><span class="k">Throughput</span><span id="hud-tps" class="v">0/s</span></div>
+            <div class="stat"><span class="k">Render FPS</span><span id="hud-fps" class="v">60.0</span></div>
+            <div class="stat"><span class="k">Input Latency</span><span id="hud-latency" class="v">0.00 ms</span></div>
+          </div>
+          <div class="charts">
+            <canvas id="chart-tps" width="260" height="58"></canvas>
+            <canvas id="chart-fps" width="260" height="58"></canvas>
+          </div>
+        </section>
+
+        <section>
+          <h2>Checkpoints &amp; Replay</h2>
+          <div class="btn-row">
+            <button id="btn-save-ckpt" class="btn">Save Checkpoint</button>
+            <label class="btn file-btn">Load Checkpoint<input id="input-load-ckpt" type="file" accept=".json" hidden /></label>
+          </div>
+        </section>
+
+        <section>
+          <h2>Cycle &amp; Shortcut Certificate</h2>
+          <div id="inspector-cert-body" class="cert-box"></div>
+        </section>
+
+        <section>
+          <h2>Recent Shortcut Vectors</h2>
+          <div id="inspector-trace-body" class="trace-box"></div>
+        </section>
+
+        <section>
+          <h2>Native Witness &amp; Verifier</h2>
+          <div id="inspector-native-body" class="native-box"></div>
+        </section>
+      </aside>
+    </main>
+  </div>
+  <script type="module" src="dist/ui/app.js"></script>
+</body>
+</html>

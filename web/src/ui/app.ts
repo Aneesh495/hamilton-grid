@@ -1,0 +1,762 @@
+// Main Hamilton Grid browser controller: Web Worker coordination, WebGL2 + Canvas2D
+// viewport-culled rendering, input-to-visible frame latency tracking, pan/zoom, and HUD.
+
+import { renderFallbackCanvas2D, renderVectorOverlay } from "../render/canvas_overlay.js";
+import { THEMES, ThemeId } from "../render/palette.js";
+import { WebGL2GridRenderer } from "../render/webgl_renderer.js";
+import {
+  CyclePattern,
+  defaultConfig1000,
+  Dir,
+  GameMode,
+  ObstaclePreset,
+  PolicyKind,
+  SimCheckpointJson,
+  SimConfig,
+  TopologyKind,
+} from "../sim/types.js";
+import { WorkerRequest, WorkerSnapshotPayload } from "../sim/worker.js";
+import { SynthAudio } from "./audio.js";
+import { formatCompact, SparklineChart } from "./charts.js";
+import { CertificateInspector } from "./inspector.js";
+
+const STORAGE_CKPT_KEY = "hamilton_grid_autosave_v1";
+
+export class HamiltonApp {
+  private worker: Worker;
+  private glRenderer: WebGL2GridRenderer | null = null;
+  private readonly baseCanvas: HTMLCanvasElement;
+  private readonly overlayCanvas: HTMLCanvasElement;
+  private readonly tpsChart = new SparklineChart(80);
+  private readonly fpsChart = new SparklineChart(80);
+  private readonly audio = new SynthAudio();
+  private readonly inspector: CertificateInspector;
+
+  private config: SimConfig = defaultConfig1000();
+  private themeId: ThemeId = "obsidian";
+  private running = true;
+  private stepsPerFrame = 250;
+  private showHeatmap = true;
+  private showCycle = true;
+  private showShortcuts = true;
+  private followHead = false;
+
+  // Viewport bounds in world cell coordinates
+  private viewMinX = 0;
+  private viewMinY = 0;
+  private viewMaxX = 1000;
+  private viewMaxY = 1000;
+
+  private isDragging = false;
+  private dragLastX = 0;
+  private dragLastY = 0;
+
+  private latestSnap: WorkerSnapshotPayload | null = null;
+  private pendingManualDir: Dir | null = null;
+  private pendingInputTimeMs: number | null = null;
+  private lastInputLatencyMs = 0;
+  private lastFoodsEaten = 0;
+  private lastTerminal: string | null = null;
+
+  private fpsCounterFrames = 0;
+  private fpsWindowStart = performance.now();
+  private measuredFps = 60;
+  private snapshotInFlight = false;
+
+  constructor() {
+    this.baseCanvas = document.getElementById("grid-canvas") as HTMLCanvasElement;
+    this.overlayCanvas = document.getElementById("overlay-canvas") as HTMLCanvasElement;
+    this.glRenderer = WebGL2GridRenderer.create(this.baseCanvas);
+
+    this.worker = new Worker(new URL("../sim/worker.js", import.meta.url), { type: "module" });
+    this.worker.onmessage = (ev) => this.handleWorkerMessage(ev.data);
+
+    const drawerEl = document.getElementById("inspector-drawer") as HTMLElement;
+    this.inspector = new CertificateInspector(drawerEl, {
+      onLoadDenseTailReplay: (actionsPrefix) => this.loadDenseTailFromServer(actionsPrefix),
+      onExportCheckpoint: () => this.postWorker({ type: "export_ckpt" }),
+      onRestoreCheckpoint: (ckpt) => this.restoreCheckpoint(ckpt),
+      onShowError: (msg) => this.showBanner(msg, true),
+    });
+    this.inspector.bindCheckpointControls();
+
+    this.bindControls();
+    this.resizeCanvases();
+    window.addEventListener("resize", () => this.resizeCanvases());
+
+    // Attempt clean auto-restore from localStorage if user reloaded mid-run
+    if (!this.tryAutoRestoreFromStorage()) {
+      this.applyPreset("lead_1000x1000");
+    }
+    void this.inspector.refreshNativeEvidence();
+    requestAnimationFrame((ts) => this.frameLoop(ts));
+  }
+
+  private postWorker(req: WorkerRequest): void {
+    this.worker.postMessage(req);
+  }
+
+  private handleWorkerMessage(data: WorkerSnapshotPayload | { type: string; ckpt?: SimCheckpointJson }): void {
+    if (data.type === "ckpt_exported") {
+      const ckpt = (data as { type: string; ckpt: SimCheckpointJson | null }).ckpt;
+      if (ckpt) {
+        this.saveCheckpointFile(ckpt);
+      } else {
+        this.showBanner("Checkpoint export is supported on finite dense grids.", true);
+      }
+      return;
+    }
+
+    if (data.type === "snapshot") {
+      const snap = data as WorkerSnapshotPayload;
+      this.snapshotInFlight = false;
+      this.latestSnap = snap;
+      const tel = snap.telemetry;
+
+      if (tel.foodsEaten > this.lastFoodsEaten) {
+        this.audio.playFood();
+      }
+      this.lastFoodsEaten = tel.foodsEaten;
+      if (tel.terminal && tel.terminal !== this.lastTerminal) {
+        if (tel.terminal === "victory_full_board") this.audio.playVictory();
+        else this.audio.playCollision();
+      }
+      this.lastTerminal = tel.terminal;
+
+      if (this.followHead) {
+        const spanX = this.viewMaxX - this.viewMinX;
+        const spanY = this.viewMaxY - this.viewMinY;
+        this.viewMinX = tel.headX - spanX * 0.5;
+        this.viewMinY = tel.headY - spanY * 0.5;
+        this.viewMaxX = this.viewMinX + spanX;
+        this.viewMaxY = this.viewMinY + spanY;
+        this.clampViewport();
+      }
+
+      this.tpsChart.push(tel.tpsMeasured);
+      this.fpsChart.push(this.measuredFps);
+      this.updateHud(snap);
+      this.inspector.updateCertificate(snap.cert, tel, snap.recentArcs);
+    }
+  }
+
+  private frameLoop(ts: number): void {
+    this.fpsCounterFrames += 1;
+    const elapsedFps = ts - this.fpsWindowStart;
+    if (elapsedFps >= 400) {
+      this.measuredFps = (this.fpsCounterFrames * 1000) / elapsedFps;
+      this.fpsCounterFrames = 0;
+      this.fpsWindowStart = ts;
+    }
+
+    if (this.running) {
+      this.postWorker({
+        type: "step",
+        count: this.stepsPerFrame,
+        dir: this.pendingManualDir ?? undefined,
+      });
+      this.pendingManualDir = null;
+    }
+
+    if (!this.snapshotInFlight) {
+      this.snapshotInFlight = true;
+      const fullGrid =
+        this.config.mode !== "infinite_arena" &&
+        this.config.width > 0 &&
+        this.config.width <= 1000 &&
+        this.viewMaxX - this.viewMinX > 64;
+      const x0 = Math.floor(this.viewMinX) - 2;
+      const y0 = Math.floor(this.viewMinY) - 2;
+      const vw = Math.min(1000, Math.ceil(this.viewMaxX - this.viewMinX) + 4);
+      const vh = Math.min(1000, Math.ceil(this.viewMaxY - this.viewMinY) + 4);
+      this.postWorker({
+        type: "snapshot_request",
+        x0,
+        y0,
+        vw: Math.max(16, vw),
+        vh: Math.max(16, vh),
+        fullGrid,
+      });
+    }
+
+    if (this.latestSnap) {
+      this.drawFrame(this.latestSnap, ts * 0.001);
+      if (this.pendingInputTimeMs !== null) {
+        this.lastInputLatencyMs = performance.now() - this.pendingInputTimeMs;
+        this.pendingInputTimeMs = null;
+      }
+    }
+
+    requestAnimationFrame((nextTs) => this.frameLoop(nextTs));
+  }
+
+  private drawFrame(snap: WorkerSnapshotPayload, timeSec: number): void {
+    const palette = THEMES[this.themeId];
+    const cw = this.baseCanvas.width;
+    const ch = this.baseCanvas.height;
+    const gridW = this.config.mode === "infinite_arena" ? 0 : this.config.width;
+    const gridH = this.config.mode === "infinite_arena" ? 0 : this.config.height;
+
+    if (this.glRenderer) {
+      this.glRenderer.uploadGrid(snap.gridW, snap.gridH, snap.kinds, snap.heat);
+      this.glRenderer.render(
+        cw,
+        ch,
+        gridW,
+        gridH,
+        snap.viewX0,
+        snap.viewY0,
+        this.viewMinX,
+        this.viewMinY,
+        this.viewMaxX,
+        this.viewMaxY,
+        this.showHeatmap,
+        palette,
+        timeSec,
+      );
+    } else {
+      const ctx = this.baseCanvas.getContext("2d");
+      if (ctx) {
+        renderFallbackCanvas2D(
+          ctx,
+          cw,
+          ch,
+          gridW,
+          gridH,
+          snap.viewX0,
+          snap.viewY0,
+          snap.gridW,
+          snap.gridH,
+          snap.kinds,
+          snap.heat,
+          this.viewMinX,
+          this.viewMinY,
+          this.viewMaxX,
+          this.viewMaxY,
+          this.showHeatmap,
+          palette,
+        );
+      }
+    }
+
+    const octx = this.overlayCanvas.getContext("2d");
+    if (octx) {
+      renderVectorOverlay(
+        octx,
+        cw,
+        ch,
+        gridW,
+        this.viewMinX,
+        this.viewMinY,
+        this.viewMaxX,
+        this.viewMaxY,
+        this.showCycle,
+        this.showShortcuts,
+        snap.cycleSample,
+        snap.recentArcs,
+        palette,
+      );
+    }
+  }
+
+  private updateHud(snap: WorkerSnapshotPayload): void {
+    const tel = snap.telemetry;
+    setText("hud-tick", formatCompact(tel.tick));
+    setText("hud-length", `${tel.length.toLocaleString()}${tel.maxCells > 0 ? " / " + tel.maxCells.toLocaleString() : ""}`);
+    setText("hud-occ", tel.maxCells > 0 ? `${tel.occupancyPct.toFixed(2)}%` : "unbounded");
+    setText("hud-food", tel.foodsEaten.toLocaleString());
+    setText("hud-shortcuts", tel.shortcutsTaken.toLocaleString());
+    setText("hud-resets", `${tel.resets} / ${tel.deaths}`);
+    setText("hud-tps", `${formatCompact(tel.tpsMeasured)}/s`);
+    setText("hud-fps", `${this.measuredFps.toFixed(1)} FPS`);
+    setText("hud-latency", `${this.lastInputLatencyMs.toFixed(2)} ms`);
+    setText("hud-status", tel.terminal ? tel.terminal.toUpperCase() : this.running ? "RUNNING" : "PAUSED");
+
+    const tpsCanvas = document.getElementById("chart-tps") as HTMLCanvasElement | null;
+    const fpsCanvas = document.getElementById("chart-fps") as HTMLCanvasElement | null;
+    if (tpsCanvas) this.tpsChart.draw(tpsCanvas, "#38bdf8", "rgba(56, 189, 248, 0.16)", "TPS");
+    if (fpsCanvas) this.fpsChart.draw(fpsCanvas, "#34d399", "rgba(52, 211, 153, 0.16)", "FPS");
+  }
+
+  private resizeCanvases(): void {
+    const stage = document.getElementById("canvas-stage");
+    if (!stage) return;
+    const rect = stage.getBoundingClientRect();
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.max(320, Math.floor(rect.width * dpr));
+    const h = Math.max(320, Math.floor(rect.height * dpr));
+    this.baseCanvas.width = w;
+    this.baseCanvas.height = h;
+    this.overlayCanvas.width = w;
+    this.overlayCanvas.height = h;
+  }
+
+  private fitFullGrid(): void {
+    if (this.config.mode === "infinite_arena") {
+      const hx = this.latestSnap?.telemetry.headX ?? 0;
+      const hy = this.latestSnap?.telemetry.headY ?? 0;
+      this.viewMinX = hx - 48;
+      this.viewMinY = hy - 48;
+      this.viewMaxX = hx + 48;
+      this.viewMaxY = hy + 48;
+      return;
+    }
+    this.viewMinX = 0;
+    this.viewMinY = 0;
+    this.viewMaxX = this.config.width;
+    this.viewMaxY = this.config.height;
+  }
+
+  private clampViewport(): void {
+    if (this.config.mode === "infinite_arena") return;
+    const spanX = Math.min(this.config.width, Math.max(8, this.viewMaxX - this.viewMinX));
+    const spanY = Math.min(this.config.height, Math.max(8, this.viewMaxY - this.viewMinY));
+    this.viewMinX = Math.max(-4, Math.min(this.config.width - spanX + 4, this.viewMinX));
+    this.viewMinY = Math.max(-4, Math.min(this.config.height - spanY + 4, this.viewMinY));
+    this.viewMaxX = this.viewMinX + spanX;
+    this.viewMaxY = this.viewMinY + spanY;
+  }
+
+  private zoomAt(normX: number, normY: number, factor: number): void {
+    const curW = this.viewMaxX - this.viewMinX;
+    const curH = this.viewMaxY - this.viewMinY;
+    const maxSpan = this.config.mode === "infinite_arena" ? 512 : Math.max(this.config.width, this.config.height);
+    const nextW = Math.max(8, Math.min(maxSpan, curW * factor));
+    const nextH = Math.max(8, Math.min(maxSpan, curH * factor));
+    const anchorX = this.viewMinX + normX * curW;
+    const anchorY = this.viewMinY + normY * curH;
+    this.viewMinX = anchorX - normX * nextW;
+    this.viewMinY = anchorY - normY * nextH;
+    this.viewMaxX = this.viewMinX + nextW;
+    this.viewMaxY = this.viewMinY + nextH;
+    this.clampViewport();
+  }
+
+  private applyPreset(preset: string): void {
+    const base = defaultConfig1000();
+    switch (preset) {
+      case "lead_1000x1000":
+        this.config = base;
+        this.stepsPerFrame = 800;
+        break;
+      case "playable_32x32":
+        this.config = {
+          ...base,
+          width: 32,
+          height: 32,
+          policy: "manual",
+          cyclePattern: "block_quad_itai",
+        };
+        this.stepsPerFrame = 1;
+        break;
+      case "certified_64x64":
+        this.config = {
+          ...base,
+          width: 64,
+          height: 64,
+          policy: "certified_shortcut",
+          cyclePattern: "block_quad_itai",
+        };
+        this.stepsPerFrame = 4;
+        break;
+      case "endless_rerun_32x32":
+        this.config = {
+          ...base,
+          width: 32,
+          height: 32,
+          mode: "endless_rerun",
+          policy: "certified_shortcut",
+        };
+        this.stepsPerFrame = 6;
+        break;
+      case "no_growth_32x32":
+        this.config = {
+          ...base,
+          width: 32,
+          height: 32,
+          mode: "endless_no_growth",
+          growthPerFood: 0,
+          initialLength: 12,
+          nonGrowthPickupCount: 6,
+          policy: "certified_shortcut",
+        };
+        this.stepsPerFrame = 2;
+        break;
+      case "token_avoid_32x32":
+        this.config = {
+          ...base,
+          width: 32,
+          height: 32,
+          mode: "total_token_avoid",
+          growthPerFood: 0,
+          initialLength: 10,
+          hazardTokenCount: 28,
+          policy: "token_avoid_certified",
+        };
+        this.stepsPerFrame = 2;
+        break;
+      case "odd_blocked_15x15":
+        this.config = {
+          ...base,
+          width: 15,
+          height: 15,
+          topology: "blocked_graph",
+          obstaclePreset: "symmetric_pillars",
+          policy: "tail_safe_astar",
+        };
+        this.stepsPerFrame = 1;
+        break;
+      case "infinite_arena":
+        this.config = {
+          ...base,
+          width: 0,
+          height: 0,
+          topology: "infinite_chunked",
+          mode: "infinite_arena",
+          obstaclePreset: "deterministic_sparse",
+          obstacleDensityBps: 250,
+          policy: "tail_safe_astar",
+        };
+        this.stepsPerFrame = 2;
+        this.followHead = true;
+        break;
+    }
+    this.syncControlsFromConfig();
+    this.restartSimulation();
+  }
+
+  private restartSimulation(): void {
+    this.tpsChart.clear();
+    this.fpsChart.clear();
+    this.lastFoodsEaten = 0;
+    this.lastTerminal = null;
+    this.fitFullGrid();
+    this.postWorker({ type: "init", config: this.config });
+  }
+
+  private bindControls(): void {
+    const presetSel = document.getElementById("sel-preset") as HTMLSelectElement;
+    const policySel = document.getElementById("sel-policy") as HTMLSelectElement;
+    const patternSel = document.getElementById("sel-pattern") as HTMLSelectElement;
+    const themeSel = document.getElementById("sel-theme") as HTMLSelectElement;
+    const speedSlider = document.getElementById("range-speed") as HTMLInputElement;
+
+    presetSel?.addEventListener("change", () => this.applyPreset(presetSel.value));
+    policySel?.addEventListener("change", () => {
+      this.config.policy = policySel.value as PolicyKind;
+      this.postWorker({ type: "set_policy", policy: this.config.policy });
+    });
+    patternSel?.addEventListener("change", () => {
+      this.config.cyclePattern = patternSel.value as CyclePattern;
+      this.restartSimulation();
+    });
+    themeSel?.addEventListener("change", () => {
+      this.themeId = themeSel.value as ThemeId;
+    });
+    speedSlider?.addEventListener("input", () => {
+      const exp = parseFloat(speedSlider.value);
+      this.stepsPerFrame = Math.max(1, Math.round(Math.pow(10, exp)));
+      setText("lbl-speed", `${this.stepsPerFrame.toLocaleString()} steps/frame`);
+    });
+
+    document.getElementById("btn-apply-custom")?.addEventListener("click", () => {
+      const wVal = Number((document.getElementById("inp-width") as HTMLInputElement).value);
+      const hVal = Number((document.getElementById("inp-height") as HTMLInputElement).value);
+      const seedText = (document.getElementById("inp-seed") as HTMLInputElement).value.trim();
+      const topoVal = (document.getElementById("sel-topology") as HTMLSelectElement).value as TopologyKind;
+      const modeVal = (document.getElementById("sel-mode") as HTMLSelectElement).value as GameMode;
+      const obsVal = (document.getElementById("sel-obstacle") as HTMLSelectElement).value as ObstaclePreset;
+
+      if (modeVal !== "infinite_arena" && (!Number.isInteger(wVal) || !Number.isInteger(hVal) || wVal < 2 || hVal < 2 || wVal > 2000 || hVal > 2000)) {
+        this.showBanner("Invalid grid dimensions: width and height must be integers in [2, 2000].", true);
+        return;
+      }
+      let seedBig: bigint;
+      try {
+        seedBig = BigInt(seedText || "20261213");
+        if (seedBig < 0n) throw new Error("negative seed");
+      } catch {
+        this.showBanner("Invalid seed: enter a non-negative integer.", true);
+        return;
+      }
+      this.config = {
+        ...this.config,
+        width: modeVal === "infinite_arena" ? 0 : wVal,
+        height: modeVal === "infinite_arena" ? 0 : hVal,
+        topology: modeVal === "infinite_arena" ? "infinite_chunked" : topoVal,
+        mode: modeVal,
+        obstaclePreset: obsVal,
+        seed: seedBig,
+        growthPerFood: modeVal === "endless_no_growth" || modeVal === "total_token_avoid" ? 0 : 1,
+      };
+      this.showBanner("Configuration applied cleanly.", false);
+      this.restartSimulation();
+    });
+
+    document.getElementById("btn-play-pause")?.addEventListener("click", () => {
+      this.running = !this.running;
+      setText("btn-play-pause", this.running ? "Pause" : "Resume");
+    });
+    document.getElementById("btn-step")?.addEventListener("click", () => {
+      this.running = false;
+      setText("btn-play-pause", "Resume");
+      this.pendingInputTimeMs = performance.now();
+      this.postWorker({ type: "step", count: 1, dir: this.pendingManualDir ?? undefined });
+      this.pendingManualDir = null;
+    });
+    document.getElementById("btn-reset")?.addEventListener("click", () => this.restartSimulation());
+    document.getElementById("btn-fit")?.addEventListener("click", () => {
+      this.followHead = false;
+      this.fitFullGrid();
+    });
+    document.getElementById("btn-zoom-in")?.addEventListener("click", () => this.zoomAt(0.5, 0.5, 0.5));
+    document.getElementById("btn-zoom-out")?.addEventListener("click", () => this.zoomAt(0.5, 0.5, 2.0));
+    document.getElementById("chk-heatmap")?.addEventListener("change", (e) => {
+      this.showHeatmap = (e.target as HTMLInputElement).checked;
+    });
+    document.getElementById("chk-cycle")?.addEventListener("change", (e) => {
+      this.showCycle = (e.target as HTMLInputElement).checked;
+    });
+    document.getElementById("chk-shortcuts")?.addEventListener("change", (e) => {
+      this.showShortcuts = (e.target as HTMLInputElement).checked;
+    });
+    document.getElementById("chk-follow")?.addEventListener("change", (e) => {
+      this.followHead = (e.target as HTMLInputElement).checked;
+    });
+    document.getElementById("btn-audio")?.addEventListener("click", () => {
+      const on = this.audio.toggle();
+      setText("btn-audio", on ? "Audio: On" : "Audio: Off");
+    });
+
+    // On-screen D-pad controls
+    for (const [id, dir] of [
+      ["dpad-up", Dir.Up],
+      ["dpad-right", Dir.Right],
+      ["dpad-down", Dir.Down],
+      ["dpad-left", Dir.Left],
+    ] as const) {
+      document.getElementById(id)?.addEventListener("click", () => this.triggerManualDir(dir));
+    }
+
+    // Keyboard input + input-to-visible-frame latency probe
+    window.addEventListener("keydown", (ev) => {
+      const tag = (ev.target as HTMLElement | null)?.tagName ?? "";
+      if (tag === "INPUT" || tag === "SELECT") return;
+      this.pendingInputTimeMs = performance.now();
+      switch (ev.key) {
+        case "ArrowUp":
+        case "w":
+        case "W":
+          ev.preventDefault();
+          this.triggerManualDir(Dir.Up);
+          break;
+        case "ArrowRight":
+        case "d":
+        case "D":
+          ev.preventDefault();
+          this.triggerManualDir(Dir.Right);
+          break;
+        case "ArrowDown":
+        case "s":
+        case "S":
+          ev.preventDefault();
+          this.triggerManualDir(Dir.Down);
+          break;
+        case "ArrowLeft":
+        case "a":
+        case "A":
+          ev.preventDefault();
+          this.triggerManualDir(Dir.Left);
+          break;
+        case " ":
+          ev.preventDefault();
+          this.running = !this.running;
+          setText("btn-play-pause", this.running ? "Pause" : "Resume");
+          break;
+        case "h":
+        case "H":
+          this.showHeatmap = !this.showHeatmap;
+          break;
+        case "c":
+        case "C":
+          this.showCycle = !this.showCycle;
+          break;
+        case "r":
+        case "R":
+          this.restartSimulation();
+          break;
+        case "f":
+        case "F":
+          this.followHead = false;
+          this.fitFullGrid();
+          break;
+      }
+    });
+
+    // Mouse wheel zoom & drag pan
+    this.overlayCanvas.addEventListener(
+      "wheel",
+      (ev) => {
+        ev.preventDefault();
+        const rect = this.overlayCanvas.getBoundingClientRect();
+        const nx = (ev.clientX - rect.left) / Math.max(1, rect.width);
+        const ny = (ev.clientY - rect.top) / Math.max(1, rect.height);
+        this.zoomAt(nx, ny, ev.deltaY > 0 ? 1.25 : 0.8);
+      },
+      { passive: false },
+    );
+    this.overlayCanvas.addEventListener("mousedown", (ev) => {
+      this.isDragging = true;
+      this.dragLastX = ev.clientX;
+      this.dragLastY = ev.clientY;
+    });
+    window.addEventListener("mousemove", (ev) => {
+      if (!this.isDragging) return;
+      const rect = this.overlayCanvas.getBoundingClientRect();
+      const dxPx = ev.clientX - this.dragLastX;
+      const dyPx = ev.clientY - this.dragLastY;
+      this.dragLastX = ev.clientX;
+      this.dragLastY = ev.clientY;
+      const spanX = this.viewMaxX - this.viewMinX;
+      const spanY = this.viewMaxY - this.viewMinY;
+      this.viewMinX -= (dxPx / Math.max(1, rect.width)) * spanX;
+      this.viewMinY -= (dyPx / Math.max(1, rect.height)) * spanY;
+      this.viewMaxX = this.viewMinX + spanX;
+      this.viewMaxY = this.viewMinY + spanY;
+      this.clampViewport();
+    });
+    window.addEventListener("mouseup", () => {
+      this.isDragging = false;
+    });
+
+    // Auto-save checkpoint periodically before page unload if small/medium grid
+    window.addEventListener("beforeunload", () => {
+      if (this.config.width > 0 && this.config.width <= 128) {
+        this.postWorker({ type: "export_ckpt" });
+      }
+    });
+  }
+
+  private triggerManualDir(d: Dir): void {
+    this.pendingInputTimeMs = performance.now();
+    this.pendingManualDir = d;
+    if (this.config.policy !== "manual") {
+      this.config.policy = "manual";
+      const policySel = document.getElementById("sel-policy") as HTMLSelectElement | null;
+      if (policySel) policySel.value = "manual";
+      this.postWorker({ type: "set_policy", policy: "manual" });
+    }
+    if (!this.running) {
+      this.postWorker({ type: "step", count: 1, dir: d });
+      this.pendingManualDir = null;
+    }
+  }
+
+  private syncControlsFromConfig(): void {
+    (document.getElementById("inp-width") as HTMLInputElement).value = String(this.config.width);
+    (document.getElementById("inp-height") as HTMLInputElement).value = String(this.config.height);
+    (document.getElementById("inp-seed") as HTMLInputElement).value = this.config.seed.toString();
+    (document.getElementById("sel-policy") as HTMLSelectElement).value = this.config.policy;
+    (document.getElementById("sel-pattern") as HTMLSelectElement).value = this.config.cyclePattern;
+    (document.getElementById("sel-topology") as HTMLSelectElement).value = this.config.topology;
+    (document.getElementById("sel-mode") as HTMLSelectElement).value = this.config.mode;
+    (document.getElementById("sel-obstacle") as HTMLSelectElement).value = this.config.obstaclePreset;
+    setText("lbl-speed", `${this.stepsPerFrame.toLocaleString()} steps/frame`);
+  }
+
+  private saveCheckpointFile(ckpt: SimCheckpointJson): void {
+    const jsonStr = JSON.stringify(ckpt, null, 2);
+    try {
+      if (ckpt.config.width <= 128) {
+        localStorage.setItem(STORAGE_CKPT_KEY, jsonStr);
+      }
+    } catch {
+      // Ignore storage quota issues on huge boards
+    }
+    const blob = new Blob([jsonStr], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `hamilton-ckpt-${ckpt.config.width}x${ckpt.config.height}-t${ckpt.tick}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    this.showBanner(`Checkpoint saved at tick ${ckpt.tick.toLocaleString()}.`, false);
+  }
+
+  private restoreCheckpoint(ckpt: SimCheckpointJson): void {
+    this.config = {
+      specVersion: 1,
+      width: ckpt.config.width,
+      height: ckpt.config.height,
+      topology: ckpt.config.topology,
+      mode: ckpt.config.mode,
+      rngKind: ckpt.config.rngKind,
+      seed: BigInt("0x" + ckpt.config.seedHex),
+      initialLength: ckpt.config.initialLength,
+      growthPerFood: ckpt.config.growthPerFood,
+      obstaclePreset: ckpt.config.obstaclePreset,
+      obstacleDensityBps: ckpt.config.obstacleDensityBps,
+      nonGrowthPickupCount: ckpt.config.nonGrowthPickupCount,
+      hazardTokenCount: ckpt.config.hazardTokenCount,
+      cyclePattern: ckpt.config.cyclePattern,
+      policy: ckpt.config.policy,
+    };
+    this.syncControlsFromConfig();
+    this.fitFullGrid();
+    this.postWorker({ type: "restore_ckpt", ckpt });
+    this.showBanner(`Restored checkpoint at tick ${ckpt.tick.toLocaleString()}.`, false);
+  }
+
+  private tryAutoRestoreFromStorage(): boolean {
+    try {
+      const raw = localStorage.getItem(STORAGE_CKPT_KEY);
+      if (!raw) return false;
+      const ckpt = JSON.parse(raw) as SimCheckpointJson;
+      if (ckpt.format === "HG_WEB_CKPT_V1") {
+        this.restoreCheckpoint(ckpt);
+        return true;
+      }
+    } catch {
+      // ignore corrupted storage
+    }
+    return false;
+  }
+
+  private async loadDenseTailFromServer(actionsPrefix: string): Promise<void> {
+    try {
+      const resp = await fetch("/api/load-dense-tail", { method: "POST" });
+      if (!resp.ok) throw new Error("Failed loading dense tail witness");
+      const data = (await resp.json()) as { loaded: boolean; tick: number; length: number };
+      this.config = {
+        ...defaultConfig1000(),
+        width: 64,
+        height: 64,
+        policy: "certified_shortcut",
+      };
+      this.applyPreset("certified_64x64");
+      this.postWorker({ type: "start_action_replay", actions: actionsPrefix });
+      this.showBanner(
+        `Native dense tail witness loaded (1000x1000 length=${data.length.toLocaleString()}, tick=${data.tick.toLocaleString()}); replaying legal dense tail inputs.`,
+        false,
+      );
+    } catch (err) {
+      this.showBanner(err instanceof Error ? err.message : "Replay load failed", true);
+    }
+  }
+
+  private showBanner(msg: string, isError: boolean): void {
+    const el = document.getElementById("status-banner");
+    if (!el) return;
+    el.textContent = msg;
+    el.className = isError ? "banner err" : "banner ok";
+  }
+}
+
+function setText(id: string, text: string): void {
+  const el = document.getElementById(id);
+  if (el) el.textContent = text;
+}
+
+window.addEventListener("DOMContentLoaded", () => {
+  new HamiltonApp();
+});
