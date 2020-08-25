@@ -1,27 +1,38 @@
 //! Core simulation semantics, deterministic RNG, compact occupancy, body ring,
 //! scalar reference oracle, and certified pure-cycle batching for Hamilton Grid.
 
+pub mod arena_gen;
 pub mod batch;
 pub mod body_ring;
+pub mod canonical_hash;
 pub mod coords;
 pub mod engine;
+pub mod metrics;
 pub mod occupancy;
 pub mod oracle;
 pub mod rng;
+pub mod spatial_index;
 pub mod spec;
 
+pub use arena_gen::{
+    generate_connected_obstacles, infinite_chunk_obstacle, repair_obstacle_connectivity,
+    ArenaBiome, ConnectivityRepairReport,
+};
 pub use batch::{
     apply_proven_pure_cycle_batch, compute_proven_pure_cycle_skip, verify_batch_equivalence,
     BatchSkipProof,
 };
 pub use body_ring::{DenseBodyRing, SparseBodyRing};
+pub use canonical_hash::{describe_terminal, diff_snapshots, full_canonical_digest, SnapshotDiff};
 pub use coords::{are_adjacent, dir_between_indices, step_index, Dir, GridPos, WorldPos};
 pub use engine::{DenseSim, SimSnapshot, SparseSim, StepOutcome};
+pub use metrics::RunTelemetryTracker;
 pub use occupancy::{
     BitGrid, CellKind, DenseOccupancy, FenwickFreeSet, SparseChunkMap, SwapFreePool,
 };
 pub use oracle::{DifferentialAuditor, OracleSim};
 pub use rng::{check_uniformity, DeterministicRng, Pcg32, SplitMix64, UniformityReport, Xoroshiro256PlusPlus};
+pub use spatial_index::{DirtyTileCoord, SpatialMipmapPyramid};
 pub use spec::{
     GameMode, MemoryAccounting, ObstaclePreset, ReversalPolicy, RngKind, SimConfig, SpawnRule,
     SpecError, TailVacateRule, TerminalReason, TopologyKind, SIM_SPEC_TAG, SIM_SPEC_VERSION,
@@ -175,5 +186,26 @@ mod tests {
             assert_eq!(out.terminal, None);
         }
         assert_eq!(sim.tick, 500);
+    }
+
+    #[test]
+    fn test_spatial_mipmap_connectivity_repair_and_canonical_diff() {
+        let mut occ = DenseOccupancy::new(32, 32, true);
+        let rep = generate_connected_obstacles(&mut occ, false, ArenaBiome::RoomCorridors, 0, 42, 0);
+        assert_eq!(rep.final_components, 1);
+
+        let mut pyr = SpatialMipmapPyramid::new(32, 32);
+        occ.mark_snake(0, CellKind::Head);
+        pyr.rebuild_from_occupancy(&occ);
+        assert_eq!(pyr.level1_kinds[0], CellKind::Head as u8);
+        let tiles = pyr.drain_dirty_tiles(4);
+        assert_eq!(tiles.len(), 1);
+
+        let sim1 = DenseSim::new(SimConfig::standard_board(16, 16, 123)).unwrap();
+        let mut sim2 = sim1.clone();
+        assert!(diff_snapshots(&sim1.snapshot(), &sim2.snapshot()).identical);
+        assert_eq!(full_canonical_digest(&sim1), full_canonical_digest(&sim2));
+        sim2.step(Dir::Right);
+        assert!(!diff_snapshots(&sim1.snapshot(), &sim2.snapshot()).identical);
     }
 }
