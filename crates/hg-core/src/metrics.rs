@@ -1,0 +1,76 @@
+//! Simulation telemetry accumulator, per-food path histogram, and resource-cap watchdog.
+
+use crate::engine::StepOutcome;
+
+#[derive(Debug, Clone)]
+pub struct RunTelemetryTracker {
+    pub ticks_since_last_food: u64,
+    pub food_path_lengths: Vec<u64>,
+    pub min_food_path: u64,
+    pub max_food_path: u64,
+    pub total_food_path: u64,
+    pub decile_ticks: [u64; 10],
+    pub max_ram_budget_bytes: usize,
+    pub peak_ram_bytes: usize,
+}
+
+impl RunTelemetryTracker {
+    pub fn new(max_ram_budget_bytes: usize) -> Self {
+        Self {
+            ticks_since_last_food: 0,
+            food_path_lengths: Vec::new(),
+            min_food_path: u64::MAX,
+            max_food_path: 0,
+            total_food_path: 0,
+            decile_ticks: [0; 10],
+            max_ram_budget_bytes,
+            peak_ram_bytes: 0,
+        }
+    }
+
+    pub fn observe_step(
+        &mut self,
+        out: &StepOutcome,
+        current_len: usize,
+        total_cells: usize,
+        current_ram_bytes: usize,
+    ) -> Result<(), String> {
+        if current_ram_bytes > self.peak_ram_bytes {
+            self.peak_ram_bytes = current_ram_bytes;
+        }
+        if self.max_ram_budget_bytes > 0 && current_ram_bytes > self.max_ram_budget_bytes {
+            return Err(format!(
+                "engine RAM {} bytes exceeded cap {}",
+                current_ram_bytes, self.max_ram_budget_bytes
+            ));
+        }
+
+        let decile = if total_cells > 0 {
+            ((current_len * 10) / total_cells).min(9)
+        } else {
+            0
+        };
+        self.decile_ticks[decile] += out.batch_steps.max(1);
+        self.ticks_since_last_food += out.batch_steps.max(1);
+
+        if out.ate_food {
+            let p = self.ticks_since_last_food;
+            if self.food_path_lengths.len() < 100_000 {
+                self.food_path_lengths.push(p);
+            }
+            self.min_food_path = self.min_food_path.min(p);
+            self.max_food_path = self.max_food_path.max(p);
+            self.total_food_path += p;
+            self.ticks_since_last_food = 0;
+        }
+        Ok(())
+    }
+
+    pub fn mean_food_path(&self) -> f64 {
+        if self.food_path_lengths.is_empty() {
+            0.0
+        } else {
+            (self.total_food_path as f64) / (self.food_path_lengths.len() as f64)
+        }
+    }
+}
