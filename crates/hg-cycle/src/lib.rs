@@ -5,7 +5,10 @@ pub mod batch_fill;
 pub mod builder;
 pub mod checker;
 pub mod competitive;
+pub mod cycle_repair;
 pub mod graph_solver;
+pub mod heuristics;
+pub mod proof_export;
 pub mod shortcut;
 pub mod workload;
 
@@ -21,7 +24,14 @@ pub use checker::{
 pub use competitive::{
     choose_tail_safe_astar_dir, choose_token_avoid_dir, select_policy_dir, PolicyKind,
 };
+pub use cycle_repair::{
+    build_cycle_around_2x2_obstacles, count_cycle_total_turns, BlockedCycleResult,
+};
 pub use graph_solver::{analyze_graph_topology, GraphSolvability, GraphTopologyReport};
+pub use heuristics::{
+    choose_voronoi_territory_dir, evaluate_competitive_strategies, StrategyScorecard,
+};
+pub use proof_export::{export_cycle_dot, render_cycle_svg};
 pub use shortcut::{
     choose_certified_shortcut_dir, verify_shortcut_transition, ShortcutConfig, ShortcutDecision,
 };
@@ -207,5 +217,21 @@ mod tests {
             .unwrap();
         assert_eq!(mat.body.len(), 256);
         assert_eq!(mat.terminal, Some(TerminalReason::VictoryFullBoard));
+    }
+
+    #[test]
+    fn test_2x2_blocked_cycle_and_voronoi_heuristics() {
+        let blk = build_cycle_around_2x2_obstacles(12, 12, &[(2, 2), (3, 3)]).unwrap();
+        assert!(blk.valid);
+        assert_eq!(blk.playable_count, 136);
+
+        let cards = evaluate_competitive_strategies(12, 12, 42, 3_000);
+        assert_eq!(cards.len(), 3);
+        assert!(cards.iter().all(|c| c.foods_eaten > 5));
+
+        let c8 = CycleTable::build(8, 8, false, CyclePattern::BlockQuadItai).unwrap();
+        assert!(count_cycle_total_turns(&c8) > 0);
+        let svg = render_cycle_svg(&c8, 20);
+        assert!(svg.contains("<svg") && svg.contains("valid=true"));
     }
 }
