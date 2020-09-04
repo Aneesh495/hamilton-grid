@@ -1,13 +1,17 @@
 //! Lossless compressed checkpointing, delta streams, branchable audit logs,
 //! cryptographic digests, JSON codec, and evidence bundle persistence.
 
+pub mod audit_query;
 pub mod branch_audit;
 pub mod codec;
 pub mod crypto;
 pub mod evidence;
 pub mod format;
 pub mod json;
+pub mod migration;
+pub mod stream_protocol;
 
+pub use audit_query::{run_counterfactual_branch, BranchReplayComparison};
 pub use branch_audit::{AuditWindowNode, BranchableAuditLog};
 pub use codec::{compress_lossless, decompress_lossless, PackedActions};
 pub use crypto::{base64_encode, crc32c, from_hex, sha256_bytes, sha256_hex, to_hex, Sha256};
@@ -17,6 +21,8 @@ pub use evidence::{
 };
 pub use format::{write_atomic_bytes, CheckpointData, DeltaTraceSegment};
 pub use json::{json_obj, JsonParseError, JsonValue};
+pub use migration::{migrate_json_checkpoint_v0_to_v1, migration_report_to_json, MigrationReport};
+pub use stream_protocol::{TilePatch, TileStreamFrame};
 
 pub const REPLAY_FORMAT_VERSION: &str = "HGDELT01";
 
@@ -95,5 +101,32 @@ mod tests {
         let s = obj.to_pretty_string();
         let parsed = JsonValue::parse(&s).unwrap();
         assert_eq!(parsed, obj);
+    }
+
+    #[test]
+    fn test_tile_stream_and_schema_migration() {
+        let sim = DenseSim::new(SimConfig::standard_board(32, 32, 7)).unwrap();
+        let mut pyr = hg_core::SpatialMipmapPyramid::new(32, 32);
+        let frame = TileStreamFrame::from_dirty(sim.tick, sim.body.len() as u32, &sim.occ, &mut pyr, 4, true);
+        let enc = frame.encode_bytes();
+        let dec = TileStreamFrame::decode_bytes(&enc).unwrap();
+        assert_eq!(dec.tick, sim.tick);
+        assert!(dec.l2_kinds.is_some());
+
+        let legacy = json_obj(vec![
+            ("width", JsonValue::Number(10.0)),
+            ("height", JsonValue::Number(10.0)),
+            (
+                "body_tail_to_head",
+                JsonValue::Array(vec![
+                    JsonValue::Array(vec![JsonValue::Number(0.0), JsonValue::Number(0.0)]),
+                    JsonValue::Array(vec![JsonValue::Number(1.0), JsonValue::Number(0.0)]),
+                ]),
+            ),
+        ]);
+        let (ckpt, mrep) = migrate_json_checkpoint_v0_to_v1(&legacy).unwrap();
+        assert!(mrep.valid_after_migration);
+        assert!(!mrep.migrated_fields.is_empty());
+        assert_eq!(ckpt.config.width, 10);
     }
 }
