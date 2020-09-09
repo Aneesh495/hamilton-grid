@@ -2,12 +2,16 @@
 //! uniformity/throughput auditing for Hamilton Grid evidence bundles.
 
 pub mod neg_controls;
+pub mod property_audit;
+pub mod replay_diff;
 pub mod stats;
 pub mod verifier;
 
 pub use neg_controls::{
     run_all_semantic_negative_controls, NegativeControlCase, NegativeControlsReport,
 };
+pub use property_audit::{run_property_audit, PropertyAuditResult};
+pub use replay_diff::{inspect_checkpoint_file, inspect_delta_file, render_ascii_window};
 pub use stats::{
     run_rng_suite_uniformity, run_swap_pool_uniformity_audit, LatencySummary,
     OccupancyBucketMetrics,
@@ -155,7 +159,9 @@ mod tests {
             "negative controls failed: {:?}",
             neg_rep.cases
         );
-        assert_eq!(neg_rep.total_controls, 6);
+        assert_eq!(neg_rep.total_controls, 8);
+        let prop = run_property_audit(2026);
+        assert!(prop.passed, "property audit failed: {:?}", prop.failure);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }
