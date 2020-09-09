@@ -92,6 +92,8 @@ pub fn run_all_semantic_negative_controls(
     cases.push(run_neg_omitted_failure_rollup(valid_bundle_dir, scratch_root)?);
     cases.push(run_neg_topology_spec_mismatch(valid_bundle_dir, scratch_root)?);
     cases.push(run_neg_missing_required_artifact(valid_bundle_dir, scratch_root)?);
+    cases.push(run_neg_corrupted_checkpoint_crc(valid_bundle_dir, scratch_root)?);
+    cases.push(run_neg_final_occupancy_shortfall(valid_bundle_dir, scratch_root)?);
 
     let passed_controls = cases.iter().filter(|c| c.passed).count();
     let total_controls = cases.len();
@@ -319,6 +321,67 @@ fn run_neg_missing_required_artifact(
         "neg_06_missing_required_artifact",
         "Delete final_checkpoint.hgckpt and regenerate manifest without it",
         vec![RejectCode::MissingRequiredArtifact],
+        rep,
+    ))
+}
+
+fn run_neg_corrupted_checkpoint_crc(
+    src: &Path,
+    scratch_root: &Path,
+) -> Result<NegativeControlCase, String> {
+    let dir = scratch_root.join("neg_07_corrupt_ckpt_crc");
+    copy_dir_clean(src, &dir)?;
+
+    let ckpt_path = dir.join("final_checkpoint.hgckpt");
+    let mut bytes = fs::read(&ckpt_path).map_err(|e| format!("read ckpt: {}", e))?;
+    if bytes.len() > 20 {
+        bytes[16] ^= 0x55;
+    }
+    write_atomic_bytes(&ckpt_path, &bytes)?;
+    write_bundle_manifest(&dir)?;
+
+    let rep = verify_bundle(&dir);
+    let _ = fs::remove_dir_all(&dir);
+    Ok(evaluate_case(
+        "neg_07_corrupted_checkpoint_crc",
+        "Bit-flip final_checkpoint.hgckpt payload while recomputing valid SHA-256 manifest",
+        vec![RejectCode::CorruptedCheckpoint],
+        rep,
+    ))
+}
+
+fn run_neg_final_occupancy_shortfall(
+    src: &Path,
+    scratch_root: &Path,
+) -> Result<NegativeControlCase, String> {
+    let dir = scratch_root.join("neg_08_occupancy_shortfall");
+    copy_dir_clean(src, &dir)?;
+
+    let ckpt_path = dir.join("final_checkpoint.hgckpt");
+    let mut ckpt = CheckpointData::decode_bytes(&fs::read(&ckpt_path).unwrap())?;
+    if ckpt.body_tail_to_head.len() > 2 {
+        ckpt.body_tail_to_head.pop();
+    }
+    let ckpt_bytes = ckpt.encode_bytes();
+    write_atomic_bytes(&ckpt_path, &ckpt_bytes)?;
+
+    let wit_path = dir.join("full_fill_witness.json");
+    let mut wit = JsonValue::parse(&fs::read_to_string(&wit_path).unwrap()).unwrap();
+    if let Some(obj) = wit.as_obj_mut() {
+        obj.insert(
+            "final_length".to_string(),
+            JsonValue::Number(ckpt.body_tail_to_head.len() as f64),
+        );
+    }
+    write_atomic_bytes(&wit_path, wit.to_pretty_string().as_bytes())?;
+    write_bundle_manifest(&dir)?;
+
+    let rep = verify_bundle(&dir);
+    let _ = fs::remove_dir_all(&dir);
+    Ok(evaluate_case(
+        "neg_08_final_occupancy_shortfall",
+        "Truncate final body by 1 cell across checkpoint and witness while preserving valid CRC and manifest",
+        vec![RejectCode::FinalOccupancyMismatch],
         rep,
     ))
 }
