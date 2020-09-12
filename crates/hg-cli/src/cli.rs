@@ -45,6 +45,9 @@ pub enum Command {
     GoldenVectors {
         out: String,
     },
+    Inspect {
+        path: String,
+    },
     Help,
 }
 
@@ -156,6 +159,12 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
                 .cloned()
                 .unwrap_or_else(|| "evidence/golden_vectors.json".to_string()),
         }),
+        "inspect" => Ok(Command::Inspect {
+            path: kv
+                .get("file")
+                .cloned()
+                .ok_or_else(|| "inspect requires --file PATH".to_string())?,
+        }),
         other => Err(format!("unknown subcommand: {}", other)),
     }
 }
@@ -191,7 +200,8 @@ Usage:
   hamilton-grid verify [--bundle DIR] [--out PATH]
   hamilton-grid neg-controls [--bundle DIR] [--out PATH]
   hamilton-grid serve [--host ADDR] [--port P] [--web-dir DIR] [--evidence-dir DIR]
-  hamilton-grid golden-vectors [--out PATH]",
+  hamilton-grid golden-vectors [--out PATH]
+  hamilton-grid inspect --file PATH",
         env!("CARGO_PKG_VERSION"),
         hg_core::SIM_SPEC_TAG
     );
