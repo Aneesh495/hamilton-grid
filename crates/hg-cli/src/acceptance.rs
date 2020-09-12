@@ -6,6 +6,8 @@
 use crate::bench::run_bench;
 use crate::cycle_test::run_cycle_test;
 use crate::full_fill::run_full_fill_and_workloads;
+use crate::inspect_cmd::run_export_cycle_diagram;
+use crate::profile_report::run_profile_charts;
 use crate::soak::run_soak;
 use hg_core::TerminalReason;
 use hg_cycle::CyclePattern;
@@ -60,6 +62,15 @@ pub fn run_acceptance(
 
     // Gate 4 (bench): throughput + occupancy buckets + batched equivalence
     let bench_rep = run_bench(repo_root, &out_dir.join("bench_report.json"), 20261213)?;
+    let _ = run_profile_charts(&bench_rep, &out_dir.join("charts"), 20261213)?;
+    let _ = run_export_cycle_diagram(
+        16,
+        16,
+        false,
+        CyclePattern::BlockQuadItai,
+        &out_dir.join("charts/sample_16x16_itai.svg"),
+        &out_dir.join("charts/sample_16x16_itai.dot"),
+    );
     let bench_ok = bench_rep
         .get("low_mid_threshold_passed")
         .and_then(|v| v.as_bool())
