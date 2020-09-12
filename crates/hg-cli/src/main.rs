@@ -5,6 +5,8 @@ mod cycle_test;
 mod doctor;
 mod full_fill;
 mod golden;
+mod inspect_cmd;
+mod profile_report;
 mod render_ppm;
 mod server;
 mod soak;
@@ -126,6 +128,7 @@ fn main() -> ExitCode {
             evidence_dir,
         } => server::run_server(&host, port, Path::new(&web_dir), Path::new(&evidence_dir)),
         Command::GoldenVectors { out } => golden::export_golden_vectors(Path::new(&out)),
+        Command::Inspect { path } => inspect_cmd::run_inspect(Path::new(&path)),
     };
 
     if let Err(e) = res {
