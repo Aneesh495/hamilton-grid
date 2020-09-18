@@ -328,6 +328,86 @@ input[type="text"] {
   margin-bottom: 6px;
 }
 
+#minimap-canvas {
+  width: 100%;
+  height: auto;
+  border-radius: 5px;
+  border: 1px solid #1e293b;
+  cursor: crosshair;
+}
+
+.bm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.bm-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  background: #0b1220;
+  border: 1px solid #1e293b;
+  border-radius: 4px;
+  padding: 4px 6px;
+}
+
+.bm-info {
+  display: flex;
+  flex-direction: column;
+  font-size: 11px;
+}
+
+.bm-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(2, 6, 23, 0.78);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 50;
+}
+
+.modal.hidden {
+  display: none;
+}
+
+.modal-card {
+  width: min(640px, 92vw);
+  max-height: 84vh;
+  overflow-y: auto;
+  background: var(--panel);
+  border: 1px solid #334155;
+  border-radius: 8px;
+  padding: 16px;
+}
+
+.modal-hdr {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.modal-hdr h2 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.modal-body h3 {
+  font-size: 13px;
+  color: var(--accent);
+  margin: 12px 0 6px;
+}
+
 @media (max-width: 1080px) {
   .workspace {
     grid-template-columns: 1fr;

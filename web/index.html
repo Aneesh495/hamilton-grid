@@ -36,6 +36,7 @@
           </select>
         </label>
         <button id="btn-audio" class="btn">Audio: Off</button>
+        <button id="btn-help" class="btn">Help &amp; Math</button>
       </div>
     </header>
 
@@ -157,11 +158,24 @@
         </section>
 
         <section>
+          <h2>Macro Minimap (1000x1000)</h2>
+          <canvas id="minimap-canvas" width="240" height="240"></canvas>
+        </section>
+
+        <section>
           <h2>Checkpoints &amp; Replay</h2>
           <div class="btn-row">
             <button id="btn-save-ckpt" class="btn">Save Checkpoint</button>
             <label class="btn file-btn">Load Checkpoint<input id="input-load-ckpt" type="file" accept=".json" hidden /></label>
+            <button id="btn-bookmark" class="btn">Bookmark</button>
           </div>
+          <div id="timeline-bookmarks" class="bm-list"></div>
+        </section>
+
+        <section>
+          <h2>In-Browser Parity &amp; Speed</h2>
+          <button id="btn-run-diag" class="btn accent">Run Parity &amp; Bench Probe</button>
+          <div id="diag-output" class="muted">Click to verify RNG uniformity, browser TPS, and Rust golden vector parity.</div>
         </section>
 
         <section>
@@ -180,6 +194,15 @@
         </section>
       </aside>
     </main>
+  </div>
+  <div id="help-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-hdr">
+        <h2>Hamilton Grid Specification &amp; Controls</h2>
+        <button id="btn-help-close" class="btn">Close</button>
+      </div>
+      <div id="help-modal-body" class="modal-body"></div>
+    </div>
   </div>
   <script type="module" src="dist/ui/app.js"></script>
 </body>
