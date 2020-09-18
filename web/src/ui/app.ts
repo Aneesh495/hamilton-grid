@@ -2,7 +2,9 @@
 // viewport-culled rendering, input-to-visible frame latency tracking, pan/zoom, and HUD.
 
 import { renderFallbackCanvas2D, renderVectorOverlay } from "../render/canvas_overlay.js";
+import { MacroMinimap } from "../render/mipmap_renderer.js";
 import { THEMES, ThemeId } from "../render/palette.js";
+import { drawMicroDetails } from "../render/sprite_atlas.js";
 import { WebGL2GridRenderer } from "../render/webgl_renderer.js";
 import {
   CyclePattern,
@@ -17,8 +19,11 @@ import {
 } from "../sim/types.js";
 import { WorkerRequest, WorkerSnapshotPayload } from "../sim/worker.js";
 import { SynthAudio } from "./audio.js";
+import { runInBrowserDiagnostics } from "./benchmark_panel.js";
 import { formatCompact, SparklineChart } from "./charts.js";
+import { bindHelpModal, renderHelpContent } from "./help_modal.js";
 import { CertificateInspector } from "./inspector.js";
+import { ReplayTimeline } from "./replay_scrubber.js";
 
 const STORAGE_CKPT_KEY = "hamilton_grid_autosave_v1";
 
@@ -27,6 +32,9 @@ export class HamiltonApp {
   private glRenderer: WebGL2GridRenderer | null = null;
   private readonly baseCanvas: HTMLCanvasElement;
   private readonly overlayCanvas: HTMLCanvasElement;
+  private readonly minimap: MacroMinimap | null = null;
+  private readonly timeline = new ReplayTimeline();
+  private pendingBookmarkAction = false;
   private readonly tpsChart = new SparklineChart(80);
   private readonly fpsChart = new SparklineChart(80);
   private readonly audio = new SynthAudio();
@@ -67,6 +75,36 @@ export class HamiltonApp {
     this.baseCanvas = document.getElementById("grid-canvas") as HTMLCanvasElement;
     this.overlayCanvas = document.getElementById("overlay-canvas") as HTMLCanvasElement;
     this.glRenderer = WebGL2GridRenderer.create(this.baseCanvas);
+    const mmCanvas = document.getElementById("minimap-canvas") as HTMLCanvasElement | null;
+    if (mmCanvas) {
+      this.minimap = new MacroMinimap(mmCanvas);
+      mmCanvas.addEventListener("click", (ev) => {
+        const rect = mmCanvas.getBoundingClientRect();
+        const nx = (ev.clientX - rect.left) / Math.max(1, rect.width);
+        const ny = (ev.clientY - rect.top) / Math.max(1, rect.height);
+        const gw = this.config.width || 128;
+        const gh = this.config.height || 128;
+        const cx = nx * gw;
+        const cy = ny * gh;
+        const spanX = this.viewMaxX - this.viewMinX;
+        const spanY = this.viewMaxY - this.viewMinY;
+        this.followHead = false;
+        this.viewMinX = cx - spanX * 0.5;
+        this.viewMinY = cy - spanY * 0.5;
+        this.viewMaxX = this.viewMinX + spanX;
+        this.viewMaxY = this.viewMinY + spanY;
+        this.clampViewport();
+      });
+    }
+
+    const helpModal = document.getElementById("help-modal");
+    const helpOpen = document.getElementById("btn-help");
+    const helpClose = document.getElementById("btn-help-close");
+    const helpBody = document.getElementById("help-modal-body");
+    if (helpModal && helpOpen && helpClose && helpBody) {
+      renderHelpContent(helpBody);
+      bindHelpModal(helpModal, helpOpen, helpClose);
+    }
 
     this.worker = new Worker(new URL("../sim/worker.js", import.meta.url), { type: "module" });
     this.worker.onmessage = (ev) => this.handleWorkerMessage(ev.data);
@@ -99,6 +137,24 @@ export class HamiltonApp {
   private handleWorkerMessage(data: WorkerSnapshotPayload | { type: string; ckpt?: SimCheckpointJson }): void {
     if (data.type === "ckpt_exported") {
       const ckpt = (data as { type: string; ckpt: SimCheckpointJson | null }).ckpt;
+      if (this.pendingBookmarkAction) {
+        this.pendingBookmarkAction = false;
+        if (ckpt) {
+          this.timeline.addBookmark(`Snap #${this.timeline.list().length + 1}`, ckpt);
+          const listEl = document.getElementById("timeline-bookmarks");
+          if (listEl) {
+            this.timeline.renderList(
+              listEl,
+              (bm) => this.restoreCheckpoint(bm.ckpt),
+              (bm, alt) => {
+                this.restoreCheckpoint({ ...bm.ckpt, config: { ...bm.ckpt.config, policy: alt } });
+                this.showBanner(`Branched from tick ${bm.tick.toLocaleString()} with ${alt}.`, false);
+              },
+            );
+          }
+        }
+        return;
+      }
       if (ckpt) {
         this.saveCheckpointFile(ckpt);
       } else {
@@ -254,6 +310,41 @@ export class HamiltonApp {
         this.showShortcuts,
         snap.cycleSample,
         snap.recentArcs,
+        palette,
+      );
+      drawMicroDetails(
+        octx,
+        cw,
+        ch,
+        this.viewMinX,
+        this.viewMinY,
+        this.viewMaxX,
+        this.viewMaxY,
+        snap.telemetry.headX,
+        snap.telemetry.headY,
+        snap.telemetry.dir,
+        snap.telemetry.foodX,
+        snap.telemetry.foodY,
+        timeSec,
+        palette,
+      );
+    }
+
+    if (this.minimap) {
+      this.minimap.render(
+        gridW,
+        gridH,
+        snap.viewX0,
+        snap.viewY0,
+        snap.gridW,
+        snap.gridH,
+        snap.kinds,
+        snap.heat,
+        this.viewMinX,
+        this.viewMinY,
+        this.viewMaxX,
+        this.viewMaxY,
+        this.showHeatmap,
         palette,
       );
     }
@@ -526,6 +617,30 @@ export class HamiltonApp {
     document.getElementById("btn-audio")?.addEventListener("click", () => {
       const on = this.audio.toggle();
       setText("btn-audio", on ? "Audio: On" : "Audio: Off");
+    });
+    document.getElementById("btn-bookmark")?.addEventListener("click", () => {
+      this.pendingBookmarkAction = true;
+      this.postWorker({ type: "export_ckpt" });
+    });
+    document.getElementById("btn-run-diag")?.addEventListener("click", async () => {
+      const outEl = document.getElementById("diag-output");
+      if (outEl) outEl.textContent = "Running in-browser diagnostics...";
+      const res = await runInBrowserDiagnostics();
+      if (outEl) {
+        const parityStr =
+          res.rustParityOk === null
+            ? "Offline (no server)"
+            : res.rustParityOk
+              ? "PASS"
+              : "FAIL";
+        outEl.innerHTML = `
+          <div><b>RNG Chi2:</b> ${res.rngChiSquared.toFixed(1)} (${res.rngPassed ? "PASS" : "FAIL"})</div>
+          <div><b>32x32 TPS:</b> ${formatCompact(res.sim32x32RawTps)}/s</div>
+          <div><b>1000x1000 TPS:</b> ${formatCompact(res.sim1000x1000RawTps)}/s</div>
+          <div><b>Rust Parity:</b> ${parityStr}</div>
+          <div class="muted">${res.rustParityDetail}</div>
+        `;
+      }
     });
 
     // On-screen D-pad controls
