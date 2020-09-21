@@ -24,6 +24,7 @@ import { formatCompact, SparklineChart } from "./charts.js";
 import { bindHelpModal, renderHelpContent } from "./help_modal.js";
 import { CertificateInspector } from "./inspector.js";
 import { ReplayTimeline } from "./replay_scrubber.js";
+import { NativeBridgeClient } from "./ws_client.js";
 
 const STORAGE_CKPT_KEY = "hamilton_grid_autosave_v1";
 
@@ -34,6 +35,7 @@ export class HamiltonApp {
   private readonly overlayCanvas: HTMLCanvasElement;
   private readonly minimap: MacroMinimap | null = null;
   private readonly timeline = new ReplayTimeline();
+  private readonly wsClient: NativeBridgeClient;
   private pendingBookmarkAction = false;
   private readonly tpsChart = new SparklineChart(80);
   private readonly fpsChart = new SparklineChart(80);
@@ -108,6 +110,12 @@ export class HamiltonApp {
 
     this.worker = new Worker(new URL("../sim/worker.js", import.meta.url), { type: "module" });
     this.worker.onmessage = (ev) => this.handleWorkerMessage(ev.data);
+    this.wsClient = new NativeBridgeClient(
+      (slice) => {
+        this.showBanner(`Native slice tick=${slice.tick} len=${slice.length}`, false);
+      },
+      (msg, isErr) => this.showBanner(msg, isErr),
+    );
 
     const drawerEl = document.getElementById("inspector-drawer") as HTMLElement;
     this.inspector = new CertificateInspector(drawerEl, {
@@ -635,6 +643,9 @@ export class HamiltonApp {
               : "FAIL";
         outEl.innerHTML = `
           <div><b>RNG Chi2:</b> ${res.rngChiSquared.toFixed(1)} (${res.rngPassed ? "PASS" : "FAIL"})</div>
+          <div><b>Oracle Audit:</b> ${res.oracleAuditSteps} ticks (${res.oraclePassed ? "PASS" : "FAIL"})</div>
+          <div><b>16x16 Batch Fill:</b> ${res.batchFill16x16Ticks.toLocaleString()} equiv ticks</div>
+          <div><b>5x5 Parity Solver:</b> ${res.odd5x5Solvability}</div>
           <div><b>32x32 TPS:</b> ${formatCompact(res.sim32x32RawTps)}/s</div>
           <div><b>1000x1000 TPS:</b> ${formatCompact(res.sim1000x1000RawTps)}/s</div>
           <div><b>Rust Parity:</b> ${parityStr}</div>
@@ -642,6 +653,7 @@ export class HamiltonApp {
         `;
       }
     });
+    void this.wsClient.connected;
 
     // On-screen D-pad controls
     for (const [id, dir] of [
