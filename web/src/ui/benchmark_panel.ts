@@ -1,15 +1,22 @@
 // In-browser RNG chi-squared audit, golden-vector Rust parity check,
 // and live JavaScript/WebWorker throughput profiler.
 
+import { TsContiguousBatchRunner } from "../sim/batch_fill.js";
 import { HamiltonEngine } from "../sim/engine.js";
+import { runBrowserDifferentialAudit } from "../sim/oracle.js";
 import { DeterministicRng } from "../sim/rng.js";
 import { defaultConfig1000, dirChar } from "../sim/types.js";
+import { runInteractiveTopologyAudit } from "./obstacle_editor.js";
 
 export interface BrowserBenchResult {
   rngChiSquared: number;
   rngPassed: boolean;
   sim32x32RawTps: number;
   sim1000x1000RawTps: number;
+  oracleAuditSteps: number;
+  oraclePassed: boolean;
+  batchFill16x16Ticks: number;
+  odd5x5Solvability: string;
   rustParityOk: boolean | null;
   rustParityDetail: string;
 }
@@ -49,6 +56,17 @@ export async function runInBrowserDiagnostics(): Promise<BrowserBenchResult> {
   }
   const dt1000 = Math.max(0.001, (performance.now() - t1) / 1000);
   const sim1000x1000RawTps = sim1000.rawTicks / dt1000;
+
+  // 3b. Scalar differential oracle audit + O(1) batch runner + graph parity probe
+  const audEng = new HamiltonEngine({ ...defaultConfig1000(), width: 12, height: 12 });
+  const audRes = runBrowserDifferentialAudit(audEng, 400);
+  const batchEng = new HamiltonEngine({ ...defaultConfig1000(), width: 16, height: 16 });
+  const br = new TsContiguousBatchRunner(batchEng);
+  while (br.terminal === null) {
+    if (!br.advanceToNextFood(batchEng.cycle!)) break;
+  }
+  br.applyBackToEngine(batchEng);
+  const oddProbe = runInteractiveTopologyAudit(5, 5, false, "comb_horizontal", new Uint8Array(25));
 
   // 4. Cross-check against Rust golden vectors if served by native backend
   let rustParityOk: boolean | null = null;
@@ -105,6 +123,10 @@ export async function runInBrowserDiagnostics(): Promise<BrowserBenchResult> {
     rngPassed,
     sim32x32RawTps,
     sim1000x1000RawTps,
+    oracleAuditSteps: audRes.stepsAudited,
+    oraclePassed: audRes.mismatch === null,
+    batchFill16x16Ticks: br.tick,
+    odd5x5Solvability: oddProbe.solvability,
     rustParityOk,
     rustParityDetail,
   };
