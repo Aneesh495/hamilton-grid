@@ -7,12 +7,16 @@ pub mod body_ring;
 pub mod canonical_hash;
 pub mod coords;
 pub mod engine;
+pub mod fenwick_sim;
 pub mod metrics;
 pub mod occupancy;
 pub mod oracle;
+pub mod parallel_sweep;
+pub mod replay_log;
 pub mod rng;
 pub mod spatial_index;
 pub mod spec;
+pub mod topology_rules;
 
 pub use arena_gen::{
     generate_connected_obstacles, infinite_chunk_obstacle, repair_obstacle_connectivity,
@@ -26,17 +30,21 @@ pub use body_ring::{DenseBodyRing, SparseBodyRing};
 pub use canonical_hash::{describe_terminal, diff_snapshots, full_canonical_digest, SnapshotDiff};
 pub use coords::{are_adjacent, dir_between_indices, step_index, Dir, GridPos, WorldPos};
 pub use engine::{DenseSim, SimSnapshot, SparseSim, StepOutcome};
+pub use fenwick_sim::FenwickSim;
 pub use metrics::RunTelemetryTracker;
 pub use occupancy::{
     BitGrid, CellKind, DenseOccupancy, FenwickFreeSet, SparseChunkMap, SwapFreePool,
 };
 pub use oracle::{DifferentialAuditor, OracleSim};
+pub use parallel_sweep::{run_parallel_sweep, summarize_sweep, SweepOutcome, SweepTask};
+pub use replay_log::{BoundedEventRing, EventKind, SimEvent};
 pub use rng::{check_uniformity, DeterministicRng, Pcg32, SplitMix64, UniformityReport, Xoroshiro256PlusPlus};
 pub use spatial_index::{DirtyTileCoord, SpatialMipmapPyramid};
 pub use spec::{
     GameMode, MemoryAccounting, ObstaclePreset, ReversalPolicy, RngKind, SimConfig, SpawnRule,
     SpecError, TailVacateRule, TerminalReason, TopologyKind, SIM_SPEC_TAG, SIM_SPEC_VERSION,
 };
+pub use topology_rules::{PatrolHazard, PatrolSchedule};
 
 #[cfg(test)]
 mod tests {
@@ -207,5 +215,46 @@ mod tests {
         assert_eq!(full_canonical_digest(&sim1), full_canonical_digest(&sim2));
         sim2.step(Dir::Right);
         assert!(!diff_snapshots(&sim1.snapshot(), &sim2.snapshot()).identical);
+    }
+
+    #[test]
+    fn test_fenwick_sim_parallel_sweep_patrol_and_event_ring() {
+        let mut fsim = FenwickSim::with_initial_body(
+            SimConfig::standard_board(8, 8, 55),
+            &[0, 1, 2],
+            Dir::Right,
+        )
+        .unwrap();
+        let mut ring = BoundedEventRing::new(32);
+        for _ in 0..50 {
+            let prev = fsim.current_dir;
+            let out = fsim.step(Dir::Right);
+            ring.record_step(&out, prev);
+            if out.terminal.is_some() {
+                break;
+            }
+        }
+        assert!(ring.total_recorded() >= 1);
+
+        let tasks: Vec<SweepTask> = (0..4u64)
+            .map(|s| SweepTask {
+                task_id: format!("t{}", s),
+                config: SimConfig::standard_board(12, 12, 100 + s),
+                max_ticks: 500,
+            })
+            .collect();
+        let outs = run_parallel_sweep(&tasks, 2, |s| s.current_dir);
+        let (_, errs, ticks, _) = summarize_sweep(&outs);
+        assert_eq!(errs, 0);
+        assert!(ticks > 0);
+
+        let mut psim = DenseSim::new(SimConfig::no_growth_board(12, 12, 77, 0)).unwrap();
+        let mut sched = PatrolSchedule::new(2);
+        assert!(sched.add_horizontal_patrol(&mut psim, 2, 1, 10, 3, Dir::Right));
+        for _ in 0..10 {
+            psim.step(Dir::Right);
+            sched.advance_if_due(&mut psim);
+        }
+        assert_eq!(psim.hazard_cells.len(), 1);
     }
 }
