@@ -1,6 +1,8 @@
 //! Hamiltonian cycle construction, topological verification, safe shortcutting,
 //! parity/obstacle graph solvers, and competitive fallback routing policies.
 
+pub mod adversarial_gen;
+pub mod avoid_corridor;
 pub mod batch_fill;
 pub mod builder;
 pub mod checker;
@@ -8,10 +10,17 @@ pub mod competitive;
 pub mod cycle_repair;
 pub mod graph_solver;
 pub mod heuristics;
+pub mod hilbert_cycle;
+pub mod path_rejoin;
 pub mod proof_export;
 pub mod shortcut;
+pub mod shortcut_verifier;
 pub mod workload;
 
+pub use adversarial_gen::{build_adversarial_fixtures, AdversarialFixture};
+pub use avoid_corridor::{
+    default_certified_avoid_cycle, prove_token_avoid_corridor_viability, AvoidanceViabilityProof,
+};
 pub use batch_fill::{
     flush_to_contiguous_cycle, is_body_contiguous_on_cycle, verify_contiguous_batch_against_raw,
     ContiguousBatchRunner,
@@ -31,10 +40,13 @@ pub use graph_solver::{analyze_graph_topology, GraphSolvability, GraphTopologyRe
 pub use heuristics::{
     choose_voronoi_territory_dir, evaluate_competitive_strategies, StrategyScorecard,
 };
+pub use hilbert_cycle::build_hilbert_localized_cycle;
+pub use path_rejoin::{check_cycle_alignment_and_rejoin, RejoinStatus};
 pub use proof_export::{export_cycle_dot, render_cycle_svg};
 pub use shortcut::{
     choose_certified_shortcut_dir, verify_shortcut_transition, ShortcutConfig, ShortcutDecision,
 };
+pub use shortcut_verifier::{audit_shortcut_invariants_on_adversarial_suite, ShortcutAuditReport};
 pub use workload::{
     build_certified_token_avoid_sim, preregistered_workloads, PreregisteredWorkload,
 };
@@ -233,5 +245,23 @@ mod tests {
         assert!(count_cycle_total_turns(&c8) > 0);
         let svg = render_cycle_svg(&c8, 20);
         assert!(svg.contains("<svg") && svg.contains("valid=true"));
+    }
+
+    #[test]
+    fn test_hilbert_cycle_shortcut_audit_rejoin_and_avoid_corridor() {
+        let hilb = build_hilbert_localized_cycle(16, 16).unwrap();
+        let hcert = verify_cycle_certificate(&hilb);
+        assert!(hcert.valid, "{:?}", hcert.errors);
+
+        let sc_rep = audit_shortcut_invariants_on_adversarial_suite();
+        assert!(sc_rep.passed, "shortcut audit failed: {:?}", sc_rep.failure_reason);
+
+        let (ib, id) = hilb.aligned_initial_body(3);
+        let sim = DenseSim::with_initial_body(SimConfig::standard_board(16, 16, 7), &ib, id, false).unwrap();
+        assert_eq!(check_cycle_alignment_and_rejoin(&sim, &hilb), RejoinStatus::AlreadyMonotone);
+
+        let av = prove_token_avoid_corridor_viability(16, 16, 6, 12, 42, 5_000).unwrap();
+        assert!(av.viable);
+        assert_eq!(av.deaths_observed, 0);
     }
 }
