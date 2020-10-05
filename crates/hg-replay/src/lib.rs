@@ -1,6 +1,7 @@
 //! Lossless compressed checkpointing, delta streams, branchable audit logs,
 //! cryptographic digests, JSON codec, and evidence bundle persistence.
 
+pub mod archive_tar;
 pub mod audit_query;
 pub mod branch_audit;
 pub mod codec;
@@ -8,9 +9,11 @@ pub mod crypto;
 pub mod evidence;
 pub mod format;
 pub mod json;
+pub mod ledger_export;
 pub mod migration;
 pub mod stream_protocol;
 
+pub use archive_tar::create_deterministic_tar;
 pub use audit_query::{run_counterfactual_branch, BranchReplayComparison};
 pub use branch_audit::{AuditWindowNode, BranchableAuditLog};
 pub use codec::{compress_lossless, decompress_lossless, PackedActions};
@@ -21,6 +24,7 @@ pub use evidence::{
 };
 pub use format::{write_atomic_bytes, CheckpointData, DeltaTraceSegment};
 pub use json::{json_obj, JsonParseError, JsonValue};
+pub use ledger_export::{render_evidence_index_markdown, render_workloads_csv};
 pub use migration::{migrate_json_checkpoint_v0_to_v1, migration_report_to_json, MigrationReport};
 pub use stream_protocol::{TilePatch, TileStreamFrame};
 
