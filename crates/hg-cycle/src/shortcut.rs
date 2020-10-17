@@ -91,8 +91,6 @@ pub fn choose_certified_shortcut_dir(
 
     let gap_to_food = cycle.cyclic_dist(head, food_cell);
     let food_in_free_arc = gap_to_food > 0 && gap_to_food < gap_to_tail;
-    // Target cyclic distance to maximize forward progress without overshooting food (if ahead)
-    // or catching the tail (if food is behind tail).
     let target_dist = if food_in_free_arc {
         gap_to_food
     } else {
