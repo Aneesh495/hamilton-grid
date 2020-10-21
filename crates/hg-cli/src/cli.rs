@@ -48,6 +48,17 @@ pub enum Command {
     Inspect {
         path: String,
     },
+    Campaign {
+        out: String,
+        seeds: usize,
+    },
+    DocsSync {
+        bundle: String,
+    },
+    ArchiveBundle {
+        bundle: String,
+        out_tar: String,
+    },
     Help,
 }
 
@@ -165,6 +176,29 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
                 .cloned()
                 .ok_or_else(|| "inspect requires --file PATH".to_string())?,
         }),
+        "campaign" => Ok(Command::Campaign {
+            out: kv
+                .get("out")
+                .cloned()
+                .unwrap_or_else(|| "evidence/campaign_report.json".to_string()),
+            seeds: parse_u32(&kv, "seeds", 6)? as usize,
+        }),
+        "docs-sync" => Ok(Command::DocsSync {
+            bundle: kv
+                .get("bundle")
+                .cloned()
+                .unwrap_or_else(|| "evidence/acceptance_bundle".to_string()),
+        }),
+        "archive-bundle" => Ok(Command::ArchiveBundle {
+            bundle: kv
+                .get("bundle")
+                .cloned()
+                .unwrap_or_else(|| "evidence/acceptance_bundle".to_string()),
+            out_tar: kv
+                .get("out-tar")
+                .cloned()
+                .unwrap_or_else(|| "evidence/acceptance_bundle.tar".to_string()),
+        }),
         other => Err(format!("unknown subcommand: {}", other)),
     }
 }
@@ -201,7 +235,10 @@ Usage:
   hamilton-grid neg-controls [--bundle DIR] [--out PATH]
   hamilton-grid serve [--host ADDR] [--port P] [--web-dir DIR] [--evidence-dir DIR]
   hamilton-grid golden-vectors [--out PATH]
-  hamilton-grid inspect --file PATH",
+  hamilton-grid inspect --file PATH
+  hamilton-grid campaign [--out PATH] [--seeds N]
+  hamilton-grid docs-sync [--bundle DIR]
+  hamilton-grid archive-bundle [--bundle DIR] [--out-tar PATH]",
         env!("CARGO_PKG_VERSION"),
         hg_core::SIM_SPEC_TAG
     );

@@ -1,7 +1,9 @@
 mod acceptance;
 mod bench;
+mod campaign;
 mod cli;
 mod cycle_test;
+mod docs_sync;
 mod doctor;
 mod full_fill;
 mod golden;
@@ -129,6 +131,16 @@ fn main() -> ExitCode {
         } => server::run_server(&host, port, Path::new(&web_dir), Path::new(&evidence_dir)),
         Command::GoldenVectors { out } => golden::export_golden_vectors(Path::new(&out)),
         Command::Inspect { path } => inspect_cmd::run_inspect(Path::new(&path)),
+        Command::Campaign { out, seeds } => {
+            campaign::run_campaign(&repo_root, Path::new(&out), seeds).map(|_| ())
+        }
+        Command::DocsSync { bundle } => {
+            docs_sync::sync_docs_from_evidence(&repo_root, Path::new(&bundle))
+        }
+        Command::ArchiveBundle { bundle, out_tar } => {
+            hg_replay::create_deterministic_tar(Path::new(&bundle), Path::new(&out_tar))
+                .map(|n| println!("archived {} files into {}", n, out_tar))
+        }
     };
 
     if let Err(e) = res {
