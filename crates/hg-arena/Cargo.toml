@@ -1,0 +1,9 @@
+[package]
+name = "hg-arena"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+hg-core = { path = "../hg-core" }
+hg-replay = { path = "../hg-replay" }
