@@ -1,0 +1,32 @@
+//! Unbounded procedural multi-biome InfiniteArena simulation, LRU chunk cache,
+//! binary chunk persistence (`HGCHNK01`), and bounded-horizon A* navigation.
+
+pub mod arena_runner;
+pub mod biome;
+pub mod chunk_cache;
+pub mod nav_planner;
+
+pub use arena_runner::{run_infinite_arena_session, InfiniteArenaSummary};
+pub use biome::{hash2d, ArenaBiomeKind, ProceduralArenaSpec, ARENA_CHUNK_DIM};
+pub use chunk_cache::{ArenaChunk, ArenaChunkCache};
+pub use nav_planner::choose_arena_astar_dir;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_chunk_serialization_and_infinite_arena_bounded_ram() {
+        let spec = ProceduralArenaSpec::default();
+        let ch = ArenaChunk::generate(3, -2, &spec, 10);
+        let bytes = ch.encode_bytes();
+        let dec = ArenaChunk::decode_bytes(&bytes, &spec).unwrap();
+        assert_eq!(dec.cells, ch.cells);
+        assert_eq!(dec.biome, ch.biome);
+
+        let sum = run_infinite_arena_session(20261213, 2_500, 32);
+        assert!(sum.ticks_executed > 500);
+        assert!(sum.foods_eaten >= 10);
+        assert!(sum.peak_resident_bytes < 4 * 1024 * 1024);
+    }
+}
