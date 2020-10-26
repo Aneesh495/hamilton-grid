@@ -1,0 +1,11 @@
+[package]
+name = "hg-web-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+hg-core = { path = "../hg-core" }
+hg-cycle = { path = "../hg-cycle" }
+hg-replay = { path = "../hg-replay" }
+hg-arena = { path = "../hg-arena" }

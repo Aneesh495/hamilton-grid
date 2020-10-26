@@ -6,6 +6,7 @@ members = [
     "crates/hg-replay",
     "crates/hg-verify",
     "crates/hg-arena",
+    "crates/hg-web-bridge",
     "crates/hg-cli",
 ]
 
