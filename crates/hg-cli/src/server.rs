@@ -8,6 +8,9 @@ use hg_cycle::{
     CycleTable, ShortcutConfig,
 };
 use hg_replay::{base64_encode, json_obj, CheckpointData, DeltaTraceSegment, JsonValue};
+use hg_web_bridge::{
+    handle_arena_probe, handle_topology_lab_query, render_openmetrics_text, StreamSession,
+};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -20,6 +23,7 @@ pub struct LiveSession {
     pub cycle: CycleTable,
     pub shortcut_cfg: ShortcutConfig,
     pub dense_tail_replay: Option<(CheckpointData, Vec<Dir>)>,
+    pub bridge_session: StreamSession,
 }
 
 impl LiveSession {
@@ -29,6 +33,7 @@ impl LiveSession {
         let (ib, id) = cycle.aligned_initial_body(3);
         let cfg = SimConfig::standard_board(1000, 1000, 20261213);
         let sim = DenseSim::with_initial_body(cfg, &ib, id, true).expect("1000x1000 sim init");
+        let bridge_session = StreamSession::new("live_1000x1000", sim.clone(), cycle.clone());
 
         let dense_tail_replay = load_dense_tail_replay(evidence_dir);
         Self {
@@ -36,6 +41,7 @@ impl LiveSession {
             cycle,
             shortcut_cfg: ShortcutConfig::default(),
             dense_tail_replay,
+            bridge_session,
         }
     }
 
@@ -223,6 +229,11 @@ fn handle_client(
         None => (full_target, ""),
     };
 
+    if method == "GET" && path_only == "/metrics" {
+        let guard = session.lock().map_err(|_| "lock poisoned")?;
+        let om = render_openmetrics_text(&guard.bridge_session);
+        return write_http_response(&mut stream, 200, "text/plain; version=0.0.4", om.as_bytes());
+    }
     if method == "GET" && path_only.starts_with("/api/") {
         return handle_api_get(&mut stream, path_only, query, session, evidence_root);
     }
@@ -320,6 +331,27 @@ fn handle_api_get(
                 }
             }
             let payload = JsonValue::Object(map).to_compact_string();
+            write_http_response(stream, 200, "application/json", payload.as_bytes())
+        }
+        "/api/topology-lab" => {
+            let w = qmap.get("w").and_then(|v| v.parse().ok()).unwrap_or(16);
+            let h = qmap.get("h").and_then(|v| v.parse().ok()).unwrap_or(16);
+            let wrap = qmap.get("wrap").map(|v| v == "true" || v == "1").unwrap_or(false);
+            let bx = qmap.get("bx").and_then(|v| v.parse().ok());
+            let by = qmap.get("by").and_then(|v| v.parse().ok());
+            let payload = handle_topology_lab_query(w, h, wrap, bx, by).to_compact_string();
+            write_http_response(stream, 200, "application/json", payload.as_bytes())
+        }
+        "/api/arena-probe" => {
+            let seed = qmap.get("seed").and_then(|v| v.parse().ok()).unwrap_or(20261213);
+            let ticks = qmap.get("ticks").and_then(|v| v.parse().ok()).unwrap_or(2000);
+            let payload = handle_arena_probe(seed, ticks).to_compact_string();
+            write_http_response(stream, 200, "application/json", payload.as_bytes())
+        }
+        "/api/bridge-summary" => {
+            let mut guard = session.lock().map_err(|_| "lock poisoned")?;
+            let _ = guard.bridge_session.advance_and_encode_tile_frame(16, 4, false);
+            let payload = guard.bridge_session.summary_json().to_compact_string();
             write_http_response(stream, 200, "application/json", payload.as_bytes())
         }
         "/api/dense-tail-replay" => {
