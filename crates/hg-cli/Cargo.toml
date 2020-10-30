@@ -13,3 +13,5 @@ hg-core = { path = "../hg-core" }
 hg-cycle = { path = "../hg-cycle" }
 hg-replay = { path = "../hg-replay" }
 hg-verify = { path = "../hg-verify" }
+hg-arena = { path = "../hg-arena" }
+hg-web-bridge = { path = "../hg-web-bridge" }

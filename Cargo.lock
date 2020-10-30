@@ -3,13 +3,23 @@
 version = 4
 
 [[package]]
+name = "hg-arena"
+version = "0.9.0"
+dependencies = [
+ "hg-core",
+ "hg-replay",
+]
+
+[[package]]
 name = "hg-cli"
 version = "0.9.0"
 dependencies = [
+ "hg-arena",
  "hg-core",
  "hg-cycle",
  "hg-replay",
  "hg-verify",
+ "hg-web-bridge",
 ]
 
 [[package]]
@@ -35,6 +45,16 @@ dependencies = [
 name = "hg-verify"
 version = "0.9.0"
 dependencies = [
+ "hg-core",
+ "hg-cycle",
+ "hg-replay",
+]
+
+[[package]]
+name = "hg-web-bridge"
+version = "0.9.0"
+dependencies = [
+ "hg-arena",
  "hg-core",
  "hg-cycle",
  "hg-replay",
