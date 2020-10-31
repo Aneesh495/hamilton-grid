@@ -160,6 +160,9 @@ pub fn choose_certified_shortcut_dir(
             Some(c) => c,
             None => continue,
         };
+        if sim.body.len() >= 2 && cycle.dir_at(next_c) == d.opposite() {
+            continue;
+        }
         let kind = sim.occ.kind(next_c);
         if kind == CellKind::Obstacle || kind == CellKind::Hazard || sim.occ.is_snake(next_c) {
             continue;
