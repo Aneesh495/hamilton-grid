@@ -1,4 +1,5 @@
 mod acceptance;
+mod analyze_cmd;
 mod bench;
 mod campaign;
 mod cli;
@@ -141,6 +142,7 @@ fn main() -> ExitCode {
             hg_replay::create_deterministic_tar(Path::new(&bundle), Path::new(&out_tar))
                 .map(|n| println!("archived {} files into {}", n, out_tar))
         }
+        Command::Analyze { out_dir, seed } => analyze_cmd::run_analyze(Path::new(&out_dir), seed),
     };
 
     if let Err(e) = res {

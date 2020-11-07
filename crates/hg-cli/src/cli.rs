@@ -59,6 +59,10 @@ pub enum Command {
         bundle: String,
         out_tar: String,
     },
+    Analyze {
+        out_dir: String,
+        seed: u64,
+    },
     Help,
 }
 
@@ -199,6 +203,13 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
                 .cloned()
                 .unwrap_or_else(|| "evidence/acceptance_bundle.tar".to_string()),
         }),
+        "analyze" => Ok(Command::Analyze {
+            out_dir: kv
+                .get("out-dir")
+                .cloned()
+                .unwrap_or_else(|| "evidence/analysis".to_string()),
+            seed: parse_u64(&kv, "seed", 20261213)?,
+        }),
         other => Err(format!("unknown subcommand: {}", other)),
     }
 }
@@ -238,7 +249,8 @@ Usage:
   hamilton-grid inspect --file PATH
   hamilton-grid campaign [--out PATH] [--seeds N]
   hamilton-grid docs-sync [--bundle DIR]
-  hamilton-grid archive-bundle [--bundle DIR] [--out-tar PATH]",
+  hamilton-grid archive-bundle [--bundle DIR] [--out-tar PATH]
+  hamilton-grid analyze [--out-dir DIR] [--seed S]",
         env!("CARGO_PKG_VERSION"),
         hg_core::SIM_SPEC_TAG
     );
