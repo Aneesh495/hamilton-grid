@@ -2,6 +2,7 @@
 //! Rust simulation engine, full-fill dense tail replay, and certificate inspector
 //! to the browser WebGL2 UI.
 
+use hg_analysis::{build_default_topology_catalog, catalog_to_json, profile_simulation_heatmap};
 use hg_core::{DenseSim, Dir, GridPos, SimConfig};
 use hg_cycle::{
     analyze_graph_topology, choose_certified_shortcut_dir, verify_cycle_certificate, CyclePattern,
@@ -352,6 +353,17 @@ fn handle_api_get(
             let mut guard = session.lock().map_err(|_| "lock poisoned")?;
             let _ = guard.bridge_session.advance_and_encode_tile_frame(16, 4, false);
             let payload = guard.bridge_session.summary_json().to_compact_string();
+            write_http_response(stream, 200, "application/json", payload.as_bytes())
+        }
+        "/api/analysis-summary" => {
+            let guard = session.lock().map_err(|_| "lock poisoned")?;
+            let hm = profile_simulation_heatmap(&guard.sim, 64, 6);
+            let catalog = build_default_topology_catalog();
+            let payload = json_obj(vec![
+                ("live_heatmap", hm.to_json()),
+                ("topology_catalog", catalog_to_json(&catalog)),
+            ])
+            .to_compact_string();
             write_http_response(stream, 200, "application/json", payload.as_bytes())
         }
         "/api/dense-tail-replay" => {
