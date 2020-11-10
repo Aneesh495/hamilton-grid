@@ -11,7 +11,9 @@ pub mod format;
 pub mod json;
 pub mod ledger_export;
 pub mod migration;
+pub mod snapshot_diff_bin;
 pub mod stream_protocol;
+pub mod stream_recorder;
 
 pub use archive_tar::create_deterministic_tar;
 pub use audit_query::{run_counterfactual_branch, BranchReplayComparison};
@@ -26,7 +28,9 @@ pub use format::{write_atomic_bytes, CheckpointData, DeltaTraceSegment};
 pub use json::{json_obj, JsonParseError, JsonValue};
 pub use ledger_export::{render_evidence_index_markdown, render_workloads_csv};
 pub use migration::{migrate_json_checkpoint_v0_to_v1, migration_report_to_json, MigrationReport};
+pub use snapshot_diff_bin::{diff_binary_checkpoints, diff_checkpoint_bytes, BinaryCheckpointDiff};
 pub use stream_protocol::{TilePatch, TileStreamFrame};
+pub use stream_recorder::{IndexedTileRecording, StreamIndexEntry};
 
 pub const REPLAY_FORMAT_VERSION: &str = "HGDELT01";
 
@@ -92,6 +96,45 @@ mod tests {
         assert_eq!(branched.tick, sim.tick);
         assert_eq!(branched.fast_digest(), sim.fast_digest());
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_binary_checkpoint_diff_and_indexed_stream_recorder() {
+        let cfg = SimConfig::standard_board(16, 16, 5150);
+        let mut s1 = DenseSim::new(cfg).unwrap();
+        let ckpt_a = CheckpointData::from_dense(&s1);
+        s1.step(Dir::Right);
+        let ckpt_b = CheckpointData::from_dense(&s1);
+
+        let same = diff_binary_checkpoints(&ckpt_a, &ckpt_a);
+        assert!(same.identical);
+        let diff = diff_binary_checkpoints(&ckpt_a, &ckpt_b);
+        assert!(!diff.identical);
+        assert_eq!(diff.tick_a, 0);
+        assert_eq!(diff.tick_b, 1);
+
+        let mut rec = IndexedTileRecording::new();
+        for t in 0..5u64 {
+            let patch = TilePatch {
+                x0: 0,
+                y0: 0,
+                w: 2,
+                h: 2,
+                kinds: vec![0, 1, 2, (t as u8) % 3],
+            };
+            rec.push_frame(&TileStreamFrame {
+                tick: t * 10,
+                length: 3 + (t as u32),
+                patches: vec![patch],
+                l2_kinds: None,
+            });
+        }
+        let encoded = rec.encode_container();
+        let decoded = IndexedTileRecording::decode_container(&encoded).unwrap();
+        assert_eq!(decoded.frame_count(), 5);
+        let f25 = decoded.seek_at_or_before_tick(25).unwrap().unwrap();
+        assert_eq!(f25.tick, 20);
+        assert_eq!(f25.length, 5);
     }
 
     #[test]
