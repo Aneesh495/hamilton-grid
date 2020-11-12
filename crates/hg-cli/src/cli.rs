@@ -63,6 +63,13 @@ pub enum Command {
         out_dir: String,
         seed: u64,
     },
+    E2eHarness {
+        out: String,
+    },
+    DiffCkpt {
+        a: String,
+        b: String,
+    },
     Help,
 }
 
@@ -210,6 +217,22 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
                 .unwrap_or_else(|| "evidence/analysis".to_string()),
             seed: parse_u64(&kv, "seed", 20261213)?,
         }),
+        "e2e-harness" => Ok(Command::E2eHarness {
+            out: kv
+                .get("out")
+                .cloned()
+                .unwrap_or_else(|| "evidence/e2e_harness.json".to_string()),
+        }),
+        "diff-ckpt" => Ok(Command::DiffCkpt {
+            a: kv
+                .get("a")
+                .cloned()
+                .ok_or_else(|| "diff-ckpt requires --a PATH".to_string())?,
+            b: kv
+                .get("b")
+                .cloned()
+                .ok_or_else(|| "diff-ckpt requires --b PATH".to_string())?,
+        }),
         other => Err(format!("unknown subcommand: {}", other)),
     }
 }
@@ -250,7 +273,9 @@ Usage:
   hamilton-grid campaign [--out PATH] [--seeds N]
   hamilton-grid docs-sync [--bundle DIR]
   hamilton-grid archive-bundle [--bundle DIR] [--out-tar PATH]
-  hamilton-grid analyze [--out-dir DIR] [--seed S]",
+  hamilton-grid analyze [--out-dir DIR] [--seed S]
+  hamilton-grid e2e-harness [--out PATH]
+  hamilton-grid diff-ckpt --a PATH --b PATH",
         env!("CARGO_PKG_VERSION"),
         hg_core::SIM_SPEC_TAG
     );

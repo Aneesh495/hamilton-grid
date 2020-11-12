@@ -6,6 +6,7 @@ mod cli;
 mod cycle_test;
 mod docs_sync;
 mod doctor;
+mod e2e_harness;
 mod full_fill;
 mod golden;
 mod inspect_cmd;
@@ -143,6 +144,8 @@ fn main() -> ExitCode {
                 .map(|n| println!("archived {} files into {}", n, out_tar))
         }
         Command::Analyze { out_dir, seed } => analyze_cmd::run_analyze(Path::new(&out_dir), seed),
+        Command::E2eHarness { out } => e2e_harness::run_e2e_harness(Path::new(&out)),
+        Command::DiffCkpt { a, b } => e2e_harness::run_diff_ckpt(Path::new(&a), Path::new(&b)),
     };
 
     if let Err(e) = res {
