@@ -1,6 +1,8 @@
 // Main Hamilton Grid browser controller: Web Worker coordination, WebGL2 + Canvas2D
 // viewport-culled rendering, input-to-visible frame latency tracking, pan/zoom, and HUD.
 
+import { renderCycleDecompositionOverlay } from "../render/cycle_decomposition.js";
+import { renderShortcutRibbons } from "../render/shortcut_ribbon.js";
 import { renderFallbackCanvas2D, renderVectorOverlay } from "../render/canvas_overlay.js";
 import { MacroMinimap } from "../render/mipmap_renderer.js";
 import { THEMES, ThemeId } from "../render/palette.js";
@@ -18,12 +20,16 @@ import {
   TopologyKind,
 } from "../sim/types.js";
 import { WorkerRequest, WorkerSnapshotPayload } from "../sim/worker.js";
+import { ArenaHudPanel } from "./arena_hud.js";
 import { SynthAudio } from "./audio.js";
 import { runInBrowserDiagnostics } from "./benchmark_panel.js";
 import { formatCompact, SparklineChart } from "./charts.js";
+import { HeatmapLegendPanel } from "./heatmap_legend.js";
 import { bindHelpModal, renderHelpContent } from "./help_modal.js";
 import { CertificateInspector } from "./inspector.js";
 import { ReplayTimeline } from "./replay_scrubber.js";
+import { ScalingExplorerPanel } from "./scaling_explorer.js";
+import { TopologyLabPanel } from "./topology_lab.js";
 import { NativeBridgeClient } from "./ws_client.js";
 
 const STORAGE_CKPT_KEY = "hamilton_grid_autosave_v1";
@@ -41,6 +47,10 @@ export class HamiltonApp {
   private readonly fpsChart = new SparklineChart(80);
   private readonly audio = new SynthAudio();
   private readonly inspector: CertificateInspector;
+  private readonly topologyLab: TopologyLabPanel;
+  private readonly heatmapLegend: HeatmapLegendPanel;
+  private readonly arenaHud: ArenaHudPanel;
+  private readonly scalingExplorer: ScalingExplorerPanel;
 
   private config: SimConfig = defaultConfig1000();
   private themeId: ThemeId = "obsidian";
@@ -125,6 +135,19 @@ export class HamiltonApp {
       onShowError: (msg) => this.showBanner(msg, true),
     });
     this.inspector.bindCheckpointControls();
+    this.topologyLab = new TopologyLabPanel(drawerEl);
+    this.heatmapLegend = new HeatmapLegendPanel(drawerEl, (hx, hy) => {
+      const spanX = Math.min(80, Math.max(24, this.viewMaxX - this.viewMinX));
+      const spanY = Math.min(80, Math.max(24, this.viewMaxY - this.viewMinY));
+      this.followHead = false;
+      this.viewMinX = hx - spanX * 0.5;
+      this.viewMinY = hy - spanY * 0.5;
+      this.viewMaxX = this.viewMinX + spanX;
+      this.viewMaxY = this.viewMinY + spanY;
+      this.clampViewport();
+    });
+    this.arenaHud = new ArenaHudPanel(drawerEl);
+    this.scalingExplorer = new ScalingExplorerPanel(drawerEl);
 
     this.bindControls();
     this.resizeCanvases();
@@ -201,6 +224,16 @@ export class HamiltonApp {
       this.fpsChart.push(this.measuredFps);
       this.updateHud(snap);
       this.inspector.updateCertificate(snap.cert, tel, snap.recentArcs);
+      this.heatmapLegend.updateFromSnapshot(
+        snap.viewX0,
+        snap.viewY0,
+        snap.gridW,
+        snap.gridH,
+        snap.heat,
+        performance.now(),
+      );
+      this.arenaHud.update(tel, Number(this.config.seed & 0xffffffffn), this.config.mode);
+      void this.scalingExplorer;
     }
   }
 
@@ -320,6 +353,44 @@ export class HamiltonApp {
         snap.recentArcs,
         palette,
       );
+      if (this.showCycle && gridW > 0) {
+        renderCycleDecompositionOverlay(
+          octx,
+          cw,
+          ch,
+          gridW,
+          gridH,
+          this.viewMinX,
+          this.viewMinY,
+          this.viewMaxX,
+          this.viewMaxY,
+          snap.telemetry.headX,
+          snap.telemetry.headY,
+          snap.telemetry.tailX,
+          snap.telemetry.tailY,
+          snap.telemetry.foodX,
+          snap.telemetry.foodY,
+          palette,
+        );
+      }
+      if (this.showShortcuts && snap.recentArcs.length > 0) {
+        renderShortcutRibbons(
+          octx,
+          cw,
+          ch,
+          snap.recentArcs,
+          snap.telemetry.tick,
+          snap.telemetry.headX,
+          snap.telemetry.headY,
+          snap.telemetry.tailX,
+          snap.telemetry.tailY,
+          this.viewMinX,
+          this.viewMinY,
+          this.viewMaxX,
+          this.viewMaxY,
+          palette,
+        );
+      }
       drawMicroDetails(
         octx,
         cw,
@@ -780,6 +851,7 @@ export class HamiltonApp {
   }
 
   private syncControlsFromConfig(): void {
+    this.topologyLab.syncWithConfig(this.config);
     (document.getElementById("inp-width") as HTMLInputElement).value = String(this.config.width);
     (document.getElementById("inp-height") as HTMLInputElement).value = String(this.config.height);
     (document.getElementById("inp-seed") as HTMLInputElement).value = this.config.seed.toString();

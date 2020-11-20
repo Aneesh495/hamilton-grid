@@ -408,6 +408,32 @@ input[type="text"] {
   margin: 12px 0 6px;
 }
 
+.hm-scale {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.hm-gradient-bar {
+  flex: 1;
+  height: 10px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #0f172a, #1d4ed8, #06b6d4, #eab308, #ef4444);
+  border: 1px solid #334155;
+}
+
+.lab-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.lab-select {
+  width: 100%;
+}
+
 @media (max-width: 1080px) {
   .workspace {
     grid-template-columns: 1fr;
