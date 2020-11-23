@@ -108,6 +108,16 @@ impl CycleTable {
             CyclePattern::TorusStrip => build_torus_strip(width, height, wrap)?,
         };
 
+        Self::from_cycle_vec(width, height, wrap, pattern, cycle)
+    }
+
+    pub fn from_cycle_vec(
+        width: u32,
+        height: u32,
+        wrap: bool,
+        pattern: CyclePattern,
+        cycle: Vec<u32>,
+    ) -> Result<Self, CycleBuildError> {
         let n = (width as usize) * (height as usize);
         if cycle.len() != n {
             return Err(CycleBuildError::InternalConstructionError(format!(

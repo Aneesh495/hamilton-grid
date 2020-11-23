@@ -7,6 +7,7 @@ pub mod batch_fill;
 pub mod builder;
 pub mod checker;
 pub mod competitive;
+pub mod cycle_metrics;
 pub mod cycle_repair;
 pub mod graph_solver;
 pub mod heuristics;
@@ -15,6 +16,7 @@ pub mod path_rejoin;
 pub mod proof_export;
 pub mod shortcut;
 pub mod shortcut_verifier;
+pub mod turn_optimizer;
 pub mod workload;
 
 pub use adversarial_gen::{build_adversarial_fixtures, AdversarialFixture};
@@ -33,9 +35,11 @@ pub use checker::{
 pub use competitive::{
     choose_tail_safe_astar_dir, choose_token_avoid_dir, select_policy_dir, PolicyKind,
 };
+pub use cycle_metrics::{measure_cycle_geometry, CycleGeometryMetrics};
 pub use cycle_repair::{
     build_cycle_around_2x2_obstacles, count_cycle_total_turns, BlockedCycleResult,
 };
+pub use turn_optimizer::{optimize_cycle_turns, TurnOptimizationReport};
 pub use graph_solver::{analyze_graph_topology, GraphSolvability, GraphTopologyReport};
 pub use heuristics::{
     choose_voronoi_territory_dir, evaluate_competitive_strategies, StrategyScorecard,
@@ -263,5 +267,18 @@ mod tests {
         let av = prove_token_avoid_corridor_viability(16, 16, 6, 12, 42, 5_000).unwrap();
         assert!(av.viable);
         assert_eq!(av.deaths_observed, 0);
+    }
+
+    #[test]
+    fn test_turn_optimizer_and_geometry_metrics() {
+        let raw = CycleTable::build(16, 16, false, CyclePattern::BlockQuadItai).unwrap();
+        let before_geom = measure_cycle_geometry(&raw);
+        let (opt, rep) = optimize_cycle_turns(&raw, 4).unwrap();
+        let cert = verify_cycle_certificate(&opt);
+        assert!(cert.valid, "{:?}", cert.errors);
+        let after_geom = measure_cycle_geometry(&opt);
+        assert!(after_geom.total_turns <= before_geom.total_turns);
+        assert!(rep.initial_turns >= rep.final_turns);
+        assert!(after_geom.to_json_string().contains("turns_per_1000_cells"));
     }
 }
