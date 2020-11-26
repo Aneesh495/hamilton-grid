@@ -4,8 +4,10 @@
 pub mod cross_check;
 pub mod neg_controls;
 pub mod property_audit;
+pub mod replay_bundle_audit;
 pub mod replay_diff;
 pub mod soak_audit;
+pub mod soak_drift_monitor;
 pub mod stats;
 pub mod verifier;
 
@@ -14,8 +16,13 @@ pub use neg_controls::{
     run_all_semantic_negative_controls, NegativeControlCase, NegativeControlsReport,
 };
 pub use property_audit::{run_property_audit, PropertyAuditResult};
+pub use replay_bundle_audit::{
+    deep_audit_evidence_bundle, run_multi_seed_convergence_audit, BundleDeepAudit,
+    DistributionSummary, MultiSeedConvergenceReport,
+};
 pub use replay_diff::{inspect_checkpoint_file, inspect_delta_file, render_ascii_window};
 pub use soak_audit::{audit_soak_directory, SoakAuditResult};
+pub use soak_drift_monitor::{analyze_soak_drift, DriftTrendReport, SoakHeartbeatPoint};
 pub use stats::{
     run_rng_suite_uniformity, run_swap_pool_uniformity_audit, LatencySummary,
     OccupancyBucketMetrics,
@@ -156,6 +163,21 @@ mod tests {
         let rep = verify_bundle(&bundle_dir);
         assert!(rep.passed, "baseline bundle failed: {:?}", rep.failures);
         assert_eq!(rep.ticks_replayed_against_oracle, sim.tick);
+
+        let deep = deep_audit_evidence_bundle(&bundle_dir).unwrap();
+        assert!(deep.manifest_ok && deep.verifier_ok && deep.reject_codes.is_empty());
+
+        let conv = run_multi_seed_convergence_audit(12, 12, 2026, 4).unwrap();
+        assert_eq!(conv.victories, 4);
+        assert!(conv.ticks_summary.mean > 0.0);
+
+        let pts = vec![
+            SoakHeartbeatPoint { elapsed_secs: 0.0, rss_bytes: 16_000_000, tps: 500_000.0, resets: 0 },
+            SoakHeartbeatPoint { elapsed_secs: 10.0, rss_bytes: 16_004_096, tps: 505_000.0, resets: 0 },
+            SoakHeartbeatPoint { elapsed_secs: 20.0, rss_bytes: 16_004_096, tps: 499_000.0, resets: 0 },
+        ];
+        let drift = analyze_soak_drift(&pts);
+        assert!(drift.memory_stable && drift.throughput_stable);
 
         let neg_rep = run_all_semantic_negative_controls(&bundle_dir, &scratch).unwrap();
         assert!(
