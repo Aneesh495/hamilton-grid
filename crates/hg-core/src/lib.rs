@@ -3,11 +3,13 @@
 
 pub mod arena_gen;
 pub mod batch;
+pub mod bitplane_codec;
 pub mod body_ring;
 pub mod canonical_hash;
 pub mod coords;
 pub mod engine;
 pub mod fenwick_sim;
+pub mod invariant_trace;
 pub mod metrics;
 pub mod occupancy;
 pub mod oracle;
@@ -26,11 +28,16 @@ pub use batch::{
     apply_proven_pure_cycle_batch, compute_proven_pure_cycle_skip, verify_batch_equivalence,
     BatchSkipProof,
 };
+pub use bitplane_codec::{
+    decode_occupancy_bitplane, encode_occupancy_bitplane, pack_3bit_cells, unpack_3bit_cells,
+    BitplaneStats,
+};
 pub use body_ring::{DenseBodyRing, SparseBodyRing};
 pub use canonical_hash::{describe_terminal, diff_snapshots, full_canonical_digest, SnapshotDiff};
 pub use coords::{are_adjacent, dir_between_indices, step_index, Dir, GridPos, WorldPos};
 pub use engine::{DenseSim, SimSnapshot, SparseSim, StepOutcome};
 pub use fenwick_sim::FenwickSim;
+pub use invariant_trace::{AuditEpochRecord, InvariantAuditLedger};
 pub use metrics::RunTelemetryTracker;
 pub use occupancy::{
     BitGrid, CellKind, DenseOccupancy, FenwickFreeSet, SparseChunkMap, SwapFreePool,
@@ -256,5 +263,23 @@ mod tests {
             sched.advance_if_due(&mut psim);
         }
         assert_eq!(psim.hazard_cells.len(), 1);
+    }
+
+    #[test]
+    fn test_bitplane_3bit_codec_and_invariant_ledger() {
+        let mut sim = DenseSim::new(SimConfig::standard_board(48, 48, 888)).unwrap();
+        let mut ledger = InvariantAuditLedger::new(16);
+        for _ in 0..15 {
+            sim.step(Dir::Right);
+            ledger.audit_and_record(&sim).unwrap();
+        }
+        assert_eq!(ledger.violations(), 0);
+        assert_eq!(ledger.total_audits(), 15);
+
+        let (encoded, stats) = encode_occupancy_bitplane(&sim.occ);
+        assert!(stats.compression_ratio < 0.25);
+        let (w, h, decoded) = decode_occupancy_bitplane(&encoded).unwrap();
+        assert_eq!((w, h), (48, 48));
+        assert_eq!(decoded, sim.occ.kinds);
     }
 }
