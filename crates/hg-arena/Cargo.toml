@@ -6,4 +6,5 @@ license.workspace = true
 
 [dependencies]
 hg-core = { path = "../hg-core" }
+hg-cycle = { path = "../hg-cycle" }
 hg-replay = { path = "../hg-replay" }
