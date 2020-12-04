@@ -3,8 +3,14 @@
 
 import { SimTelemetry } from "../sim/types.js";
 
-const ARENA_CHUNK_DIM = 32;
-const BIOME_NAMES = ["OpenGrid", "RoomCorridors", "PillarFields", "SparseAsteroids"];
+const ARENA_CHUNK_DIM = 64;
+const BIOME_NAMES = [
+  "open_plains",
+  "ruined_pillars",
+  "crystal_fields",
+  "maze_corridors",
+  "hazard_belts",
+];
 
 export function decodeChunkBiome(cx: number, cy: number, seed: number): string {
   let h = (cx * 374761393 + cy * 668265263 + seed) >>> 0;
@@ -38,7 +44,7 @@ export class ArenaHudPanel {
 
     this.host.innerHTML = `
       <table class="kv-table">
-        <tr><td>Chunk Coord</td><td>(${cx}, ${cy}) [32x32]</td></tr>
+        <tr><td>Chunk Coord</td><td>(${cx}, ${cy}) [64x64]</td></tr>
         <tr><td>World Head</td><td>(${tel.headX}, ${tel.headY})</td></tr>
         <tr><td>Active Biome</td><td><code>${biome}</code></td></tr>
         <tr><td>Resident Mem</td><td>${ramMiB} MiB</td></tr>
