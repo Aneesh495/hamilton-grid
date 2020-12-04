@@ -79,6 +79,16 @@ export class CycleTable {
     return new CycleTable(width, height, wrap, pattern, arr);
   }
 
+  static fromCycleArray(
+    width: number,
+    height: number,
+    wrap: boolean,
+    pattern: CyclePattern,
+    cycle: Uint32Array,
+  ): CycleTable {
+    return new CycleTable(width, height, wrap, pattern, cycle);
+  }
+
   dirAt(cell: number): Dir {
     return this.nextDir[cell] as Dir;
   }

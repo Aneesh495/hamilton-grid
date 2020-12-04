@@ -30,6 +30,7 @@ import { CertificateInspector } from "./inspector.js";
 import { ReplayTimeline } from "./replay_scrubber.js";
 import { ScalingExplorerPanel } from "./scaling_explorer.js";
 import { TopologyLabPanel } from "./topology_lab.js";
+import { TournamentPanel } from "./tournament_panel.js";
 import { NativeBridgeClient } from "./ws_client.js";
 
 const STORAGE_CKPT_KEY = "hamilton_grid_autosave_v1";
@@ -51,6 +52,7 @@ export class HamiltonApp {
   private readonly heatmapLegend: HeatmapLegendPanel;
   private readonly arenaHud: ArenaHudPanel;
   private readonly scalingExplorer: ScalingExplorerPanel;
+  private readonly tournamentPanel: TournamentPanel;
 
   private config: SimConfig = defaultConfig1000();
   private themeId: ThemeId = "obsidian";
@@ -148,6 +150,7 @@ export class HamiltonApp {
     });
     this.arenaHud = new ArenaHudPanel(drawerEl);
     this.scalingExplorer = new ScalingExplorerPanel(drawerEl);
+    this.tournamentPanel = new TournamentPanel(drawerEl);
 
     this.bindControls();
     this.resizeCanvases();
@@ -233,6 +236,7 @@ export class HamiltonApp {
         performance.now(),
       );
       this.arenaHud.update(tel, Number(this.config.seed & 0xffffffffn), this.config.mode);
+      this.tournamentPanel.setLatestSnapshot(snap);
       void this.scalingExplorer;
     }
   }
