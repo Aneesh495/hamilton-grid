@@ -1,14 +1,19 @@
 //! Topological state-graph verification, shortcut heatmap analytics,
 //! scaling-law curve fitting, and topology matrix cataloging for Hamilton Grid.
 
+pub mod cycle_spectral;
 pub mod scaling_laws;
+pub mod shortcut_advisor;
 pub mod shortcut_heatmap;
 pub mod state_graph;
 pub mod topology_catalog;
+pub mod workload_matrix;
 
+pub use cycle_spectral::{analyze_cycle_spectral_and_jumps, CycleSpectralProfile};
 pub use scaling_laws::{
     fit_power_law_ols, run_scaling_law_benchmark, PowerLawFit, ScalingReport, ScalingSample,
 };
+pub use shortcut_advisor::{sweep_shortcut_pareto_frontier, AdvisorCandidate};
 pub use shortcut_heatmap::{profile_simulation_heatmap, HeatmapProfile, HotspotRegion};
 pub use state_graph::{
     analyze_tiny_state_graph, audit_tiny_board_suite, CompactBoardState, StateGraphMetrics,
@@ -16,6 +21,7 @@ pub use state_graph::{
 pub use topology_catalog::{
     build_default_topology_catalog, catalog_to_csv, catalog_to_json, TopologyCatalogEntry,
 };
+pub use workload_matrix::{pattern_matrix_to_csv, run_cross_pattern_benchmark, PatternMatrixRow};
 
 #[cfg(test)]
 mod tests {
@@ -85,5 +91,19 @@ mod tests {
             );
         }
         assert!(catalog_to_csv(&catalog).contains("bounded_5x5_odd_odd_path_only"));
+
+        let c16 = CycleTable::build(16, 16, false, CyclePattern::CombHorizontal).unwrap();
+        let spec = analyze_cycle_spectral_and_jumps(&c16, 2026, 400).unwrap();
+        assert!(spec.straight_continuation_prob > 0.5);
+        assert!(spec.longest_corridor >= 8);
+
+        let pareto = sweep_shortcut_pareto_frontier(12, 12, 2026, CyclePattern::CombHorizontal).unwrap();
+        assert!(!pareto.is_empty());
+        assert!(pareto.iter().any(|p| p.pareto_optimal));
+
+        let pat_rows = run_cross_pattern_benchmark(12, 2026).unwrap();
+        assert_eq!(pat_rows.len(), 5);
+        assert!(pat_rows.iter().all(|r| r.victory));
+        assert!(pattern_matrix_to_csv(&pat_rows).contains("block_quad_itai"));
     }
 }
