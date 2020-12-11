@@ -10,7 +10,8 @@ use hg_cycle::{
 };
 use hg_replay::{base64_encode, json_obj, CheckpointData, DeltaTraceSegment, JsonValue};
 use hg_web_bridge::{
-    handle_arena_probe, handle_topology_lab_query, render_openmetrics_text, StreamSession,
+    dispatch_bridge_command, handle_arena_probe, handle_topology_lab_query, render_openmetrics_text,
+    BridgeCommand, StreamSession,
 };
 use std::collections::BTreeMap;
 use std::fs;
@@ -365,6 +366,28 @@ fn handle_api_get(
             ])
             .to_compact_string();
             write_http_response(stream, 200, "application/json", payload.as_bytes())
+        }
+        "/api/duel" => {
+            let w = qmap.get("w").and_then(|v| v.parse().ok()).unwrap_or(16);
+            let h = qmap.get("h").and_then(|v| v.parse().ok()).unwrap_or(16);
+            let seed = qmap.get("seed").and_then(|v| v.parse().ok()).unwrap_or(20261213);
+            let ticks = qmap.get("ticks").and_then(|v| v.parse().ok()).unwrap_or(800);
+            let mut guard = session.lock().map_err(|_| "lock poisoned")?;
+            let val = dispatch_bridge_command(
+                &mut guard.bridge_session,
+                BridgeCommand::RunAgentDuel {
+                    width: w,
+                    height: h,
+                    seed,
+                    max_ticks: ticks,
+                },
+            )?;
+            write_http_response(stream, 200, "application/json", val.to_compact_string().as_bytes())
+        }
+        "/api/bitplane" => {
+            let mut guard = session.lock().map_err(|_| "lock poisoned")?;
+            let val = dispatch_bridge_command(&mut guard.bridge_session, BridgeCommand::EncodeBitplane)?;
+            write_http_response(stream, 200, "application/json", val.to_compact_string().as_bytes())
         }
         "/api/dense-tail-replay" => {
             let guard = session.lock().map_err(|_| "lock poisoned")?;

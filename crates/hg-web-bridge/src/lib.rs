@@ -1,12 +1,18 @@
 //! Native browser-bridge crate providing `HGTILE01` dirty-tile streaming,
 //! replay scrubbing, OpenMetrics telemetry, and topology lab API helpers.
 
+pub mod arena_stream;
+pub mod command_router;
 pub mod metrics_prom;
 pub mod replay_streamer;
+pub mod session_recorder;
 pub mod tile_session;
 
+pub use arena_stream::{sample_arena_viewport, ArenaViewportSlice};
+pub use command_router::{dispatch_bridge_command, BridgeCommand};
 pub use metrics_prom::{handle_arena_probe, handle_topology_lab_query, render_openmetrics_text};
 pub use replay_streamer::ReplayScrubber;
+pub use session_recorder::LiveSessionRecorder;
 pub use tile_session::{StreamSession, ViewportRect};
 
 #[cfg(test)]
@@ -44,5 +50,28 @@ mod tests {
 
         let topo = handle_topology_lab_query(8, 8, false, Some(2), Some(2));
         assert_eq!(topo.get("repaired_2x2_cycle_len").and_then(|v| v.as_u64()), Some(60));
+
+        let duel_res = dispatch_bridge_command(
+            &mut sess,
+            BridgeCommand::RunAgentDuel {
+                width: 12,
+                height: 12,
+                seed: 2026,
+                max_ticks: 300,
+            },
+        )
+        .unwrap();
+        assert!(duel_res.get("total_ticks").and_then(|v| v.as_u64()).unwrap_or(0) > 5);
+
+        let bp = dispatch_bridge_command(&mut sess, BridgeCommand::EncodeBitplane).unwrap();
+        assert_eq!(bp.get("format").and_then(|v| v.as_str()), Some("HGBITP01"));
+
+        let mut rec = LiveSessionRecorder::new(16);
+        let mut pyr = hg_core::SpatialMipmapPyramid::new(32, 32);
+        rec.capture_if_budgeted(sess.sim.tick, sess.sim.body.len() as u32, &sess.sim.occ, &mut pyr, true);
+        assert!(rec.seek_tick(sess.sim.tick).unwrap().is_some());
+
+        let vs = sample_arena_viewport(2026, hg_core::WorldPos::new(128, -96), 24, 24);
+        assert_eq!(vs.width, 24);
     }
 }
