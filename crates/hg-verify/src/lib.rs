@@ -2,6 +2,8 @@
 //! uniformity/throughput auditing for Hamilton Grid evidence bundles.
 
 pub mod cross_check;
+pub mod cycle_surgery_audit;
+pub mod differential_matrix;
 pub mod neg_controls;
 pub mod property_audit;
 pub mod replay_bundle_audit;
@@ -12,6 +14,8 @@ pub mod stats;
 pub mod verifier;
 
 pub use cross_check::{run_cross_engine_parity_audit, CrossCheckReport};
+pub use cycle_surgery_audit::{run_cycle_surgery_audit, CycleSurgeryAuditReport};
+pub use differential_matrix::{run_differential_matrix_audit, DifferentialMatrixReport};
 pub use neg_controls::{
     run_all_semantic_negative_controls, NegativeControlCase, NegativeControlsReport,
 };
@@ -190,6 +194,10 @@ mod tests {
         assert!(prop.passed, "property audit failed: {:?}", prop.failure);
         let cc = run_cross_engine_parity_audit(2026);
         assert!(cc.dense_vs_fenwick_ok && cc.dense_vs_oracle_ok && cc.hilbert_shortcut_fill_ok, "{}", cc.detail);
+        let surg = run_cycle_surgery_audit(2026);
+        assert!(surg.passed, "cycle surgery audit failed: {:?}", surg.failure_detail);
+        let diff_mat = run_differential_matrix_audit(2026);
+        assert!(diff_mat.all_passed, "diff matrix failed: {:?}", diff_mat.first_error);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }
