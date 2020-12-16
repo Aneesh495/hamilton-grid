@@ -1,8 +1,9 @@
 // Interactive Graph Topology Lab panel testing checkerboard parity, Tarjan cut vertices,
 // dead-end counts, 2x2 obstacle cycle carveability, and live Rust /api/topology-lab queries.
 
+import { runInteractiveTopologyAudit, buildObstacleMaskPattern } from "./obstacle_editor.js";
 import { analyzeBrowserGraphTopology, BrowserGraphAnalysis } from "../sim/graph_solver.js";
-import { SimConfig } from "../sim/types.js";
+import { CyclePattern, SimConfig } from "../sim/types.js";
 
 export interface TopologyLabPreset {
   id: string;
@@ -101,8 +102,14 @@ export class TopologyLabPanel {
     if (!this.host || !this.lastAnalysis) return;
     if (cfg.width <= 32 && cfg.height <= 32) {
       const wrap = cfg.topology === "torus_wrap";
-      const mask = new Uint8Array(cfg.width * cfg.height);
-      this.lastAnalysis = analyzeBrowserGraphTopology(cfg.width, cfg.height, wrap, mask, 0);
+      const mask = buildObstacleMaskPattern(cfg.width, cfg.height, "empty");
+      this.lastAnalysis = runInteractiveTopologyAudit(
+        cfg.width,
+        cfg.height,
+        wrap,
+        cfg.cyclePattern as CyclePattern,
+        mask,
+      );
       this.updateOutput();
     }
   }

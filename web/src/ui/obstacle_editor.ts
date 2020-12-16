@@ -1,8 +1,40 @@
-// Interactive board topology analyzer & custom blocked-grid proof checker UI.
+// Interactive board topology analyzer & custom blocked-grid pattern builder UI.
 
 import { analyzeBrowserGraphTopology, BrowserGraphAnalysis } from "../sim/graph_solver.js";
-import { CyclePattern } from "../sim/types.js";
 import { CycleTable } from "../sim/cycle.js";
+import { CyclePattern } from "../sim/types.js";
+
+export type ObstacleBrushPattern = "empty" | "2x2_center" | "domino_pair" | "cut_bridge";
+
+export function buildObstacleMaskPattern(
+  width: number,
+  height: number,
+  pattern: ObstacleBrushPattern,
+): Uint8Array {
+  const mask = new Uint8Array(width * height);
+  if (pattern === "empty") return mask;
+
+  const cx = Math.floor(width / 2);
+  const cy = Math.floor(height / 2);
+  if (pattern === "2x2_center" && width >= 6 && height >= 6) {
+    const sx = cx & ~1;
+    const sy = cy & ~1;
+    mask[sy * width + sx] = 1;
+    mask[sy * width + sx + 1] = 1;
+    mask[(sy + 1) * width + sx] = 1;
+    mask[(sy + 1) * width + sx + 1] = 1;
+  } else if (pattern === "domino_pair" && width >= 4 && height >= 4) {
+    mask[cy * width + cx] = 1;
+    mask[cy * width + Math.min(width - 1, cx + 1)] = 1;
+  } else if (pattern === "cut_bridge" && width >= 6 && height >= 6) {
+    for (let y = 0; y < height; y++) {
+      if (y !== Math.floor(height / 2)) {
+        mask[y * width + cx] = 1;
+      }
+    }
+  }
+  return mask;
+}
 
 export function runInteractiveTopologyAudit(
   width: number,
