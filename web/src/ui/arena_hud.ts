@@ -1,23 +1,8 @@
 // Dedicated InfiniteArena chunk coordinate telemetry HUD, procedural biome
 // hash decoder, LRU cache meter, and native /api/arena-probe benchmark button.
 
+import { chunkBiomeAt, generateArenaChunkCells, ARENA_CHUNK_DIM } from "../sim/sparse_arena.js";
 import { SimTelemetry } from "../sim/types.js";
-
-const ARENA_CHUNK_DIM = 64;
-const BIOME_NAMES = [
-  "open_plains",
-  "ruined_pillars",
-  "crystal_fields",
-  "maze_corridors",
-  "hazard_belts",
-];
-
-export function decodeChunkBiome(cx: number, cy: number, seed: number): string {
-  let h = (cx * 374761393 + cy * 668265263 + seed) >>> 0;
-  h = ((h ^ (h >>> 13)) * 1274126177) >>> 0;
-  h = h ^ (h >>> 16);
-  return BIOME_NAMES[h % BIOME_NAMES.length];
-}
 
 export class ArenaHudPanel {
   private readonly host: HTMLElement | null;
@@ -39,7 +24,8 @@ export class ArenaHudPanel {
 
     const cx = Math.floor(tel.headX / ARENA_CHUNK_DIM);
     const cy = Math.floor(tel.headY / ARENA_CHUNK_DIM);
-    const biome = decodeChunkBiome(cx, cy, seedNum | 0);
+    const biome = chunkBiomeAt(cx, cy, seedNum | 0);
+    const chunkStats = generateArenaChunkCells(cx, cy, seedNum | 0);
     const ramMiB = (tel.memoryBytes / (1024 * 1024)).toFixed(2);
 
     this.host.innerHTML = `
@@ -47,6 +33,7 @@ export class ArenaHudPanel {
         <tr><td>Chunk Coord</td><td>(${cx}, ${cy}) [64x64]</td></tr>
         <tr><td>World Head</td><td>(${tel.headX}, ${tel.headY})</td></tr>
         <tr><td>Active Biome</td><td><code>${biome}</code></td></tr>
+        <tr><td>Chunk Features</td><td>obs=${chunkStats.obstacles}, haz=${chunkStats.hazards}, pk=${chunkStats.pickups}</td></tr>
         <tr><td>Resident Mem</td><td>${ramMiB} MiB</td></tr>
       </table>
       <button id="btn-arena-probe" class="btn">Run Native 2000-Tick Arena Probe</button>

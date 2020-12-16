@@ -23,6 +23,7 @@ import { WorkerRequest, WorkerSnapshotPayload } from "../sim/worker.js";
 import { ArenaHudPanel } from "./arena_hud.js";
 import { SynthAudio } from "./audio.js";
 import { runInBrowserDiagnostics } from "./benchmark_panel.js";
+import { CellInspectorHud } from "./cell_inspector_hud.js";
 import { formatCompact, SparklineChart } from "./charts.js";
 import { HeatmapLegendPanel } from "./heatmap_legend.js";
 import { bindHelpModal, renderHelpContent } from "./help_modal.js";
@@ -53,6 +54,7 @@ export class HamiltonApp {
   private readonly arenaHud: ArenaHudPanel;
   private readonly scalingExplorer: ScalingExplorerPanel;
   private readonly tournamentPanel: TournamentPanel;
+  private readonly cellInspector: CellInspectorHud;
 
   private config: SimConfig = defaultConfig1000();
   private themeId: ThemeId = "obsidian";
@@ -151,6 +153,7 @@ export class HamiltonApp {
     this.arenaHud = new ArenaHudPanel(drawerEl);
     this.scalingExplorer = new ScalingExplorerPanel(drawerEl);
     this.tournamentPanel = new TournamentPanel(drawerEl);
+    this.cellInspector = new CellInspectorHud(drawerEl);
 
     this.bindControls();
     this.resizeCanvases();
@@ -237,6 +240,7 @@ export class HamiltonApp {
       );
       this.arenaHud.update(tel, Number(this.config.seed & 0xffffffffn), this.config.mode);
       this.tournamentPanel.setLatestSnapshot(snap);
+      this.cellInspector.render(snap);
       void this.scalingExplorer;
     }
   }
@@ -794,6 +798,21 @@ export class HamiltonApp {
           break;
       }
     });
+
+    this.overlayCanvas.addEventListener("mousemove", (ev) => {
+      const rect = this.overlayCanvas.getBoundingClientRect();
+      this.cellInspector.updateHoverFromMouse(
+        ev.clientX,
+        ev.clientY,
+        rect,
+        this.viewMinX,
+        this.viewMinY,
+        this.viewMaxX,
+        this.viewMaxY,
+        this.latestSnap,
+      );
+    });
+    this.overlayCanvas.addEventListener("mouseleave", () => this.cellInspector.clearHover());
 
     // Mouse wheel zoom & drag pan
     this.overlayCanvas.addEventListener(
