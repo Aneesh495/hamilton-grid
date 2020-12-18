@@ -3,6 +3,7 @@
 
 pub mod arena_gen;
 pub mod batch;
+pub mod bitgrid_ops;
 pub mod bitplane_codec;
 pub mod body_ring;
 pub mod canonical_hash;
@@ -19,6 +20,7 @@ pub mod rng;
 pub mod spatial_index;
 pub mod spec;
 pub mod topology_rules;
+pub mod trajectory_stats;
 
 pub use arena_gen::{
     generate_connected_obstacles, infinite_chunk_obstacle, repair_obstacle_connectivity,
@@ -27,6 +29,10 @@ pub use arena_gen::{
 pub use batch::{
     apply_proven_pure_cycle_batch, compute_proven_pure_cycle_skip, verify_batch_equivalence,
     BatchSkipProof,
+};
+pub use bitgrid_ops::{
+    bitgrid_difference, bitgrid_intersect, bitgrid_union, bitgrid_xor, dilate_4_connected,
+    row_popcount_histogram, segment_foreground_components, ComponentSegmentation,
 };
 pub use bitplane_codec::{
     decode_occupancy_bitplane, encode_occupancy_bitplane, pack_3bit_cells, unpack_3bit_cells,
@@ -52,6 +58,7 @@ pub use spec::{
     SpecError, TailVacateRule, TerminalReason, TopologyKind, SIM_SPEC_TAG, SIM_SPEC_VERSION,
 };
 pub use topology_rules::{PatrolHazard, PatrolSchedule};
+pub use trajectory_stats::{TrajectoryStatsTracker, WelfordMoments};
 
 #[cfg(test)]
 mod tests {
@@ -281,5 +288,25 @@ mod tests {
         let (w, h, decoded) = decode_occupancy_bitplane(&encoded).unwrap();
         assert_eq!((w, h), (48, 48));
         assert_eq!(decoded, sim.occ.kinds);
+
+        let mut g1 = BitGrid::new(64);
+        g1.set(9);
+        g1.set(10);
+        let mut g2 = BitGrid::new(64);
+        g2.set(10);
+        g2.set(50);
+        let u = bitgrid_union(&g1, &g2).unwrap();
+        assert_eq!(u.ones(), 3);
+        let inter = bitgrid_intersect(&g1, &g2).unwrap();
+        assert_eq!(inter.ones(), 1);
+        let seg = segment_foreground_components(&u, 8, 8, false).unwrap();
+        assert_eq!(seg.component_count, 2);
+
+        let mut mom = WelfordMoments::new();
+        for x in [2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0] {
+            mom.push(x);
+        }
+        assert!((mom.mean() - 5.0).abs() < 1e-9);
+        assert!((mom.std_dev() - 2.138089935).abs() < 1e-5);
     }
 }
