@@ -118,6 +118,24 @@ impl BitGrid {
         self.words.len() * std::mem::size_of::<u64>()
     }
 
+    #[inline(always)]
+    pub fn words(&self) -> &[u64] {
+        &self.words
+    }
+
+    pub fn from_words(len: u32, mut words: Vec<u64>) -> Self {
+        let word_count = ((len as usize) + 63) / 64;
+        words.resize(word_count, 0);
+        if let Some(last) = words.last_mut() {
+            let rem = (len as usize) % 64;
+            if rem != 0 {
+                *last &= (1u64 << rem) - 1;
+            }
+        }
+        let ones: u32 = words.iter().map(|w| w.count_ones()).sum();
+        Self { words, len, ones }
+    }
+
     /// Selects the k-th zero bit (0-indexed among unset bits) in O(N/64) time for auditing.
     pub fn select_kth_zero(&self, mut k: u32) -> Option<u32> {
         if k >= self.zeros() {
