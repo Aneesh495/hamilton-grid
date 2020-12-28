@@ -4,12 +4,14 @@
 pub mod archive_tar;
 pub mod audit_query;
 pub mod branch_audit;
+pub mod bundle_compare;
 pub mod codec;
 pub mod crypto;
 pub mod evidence;
 pub mod format;
 pub mod json;
 pub mod ledger_export;
+pub mod merkle_audit;
 pub mod migration;
 pub mod snapshot_diff_bin;
 pub mod stream_protocol;
@@ -18,6 +20,7 @@ pub mod stream_recorder;
 pub use archive_tar::create_deterministic_tar;
 pub use audit_query::{run_counterfactual_branch, BranchReplayComparison};
 pub use branch_audit::{AuditWindowNode, BranchableAuditLog};
+pub use bundle_compare::{compare_evidence_bundles, BundleComparisonReport};
 pub use codec::{compress_lossless, decompress_lossless, PackedActions};
 pub use crypto::{base64_encode, crc32c, from_hex, sha256_bytes, sha256_hex, to_hex, Sha256};
 pub use evidence::{
@@ -27,6 +30,7 @@ pub use evidence::{
 pub use format::{write_atomic_bytes, CheckpointData, DeltaTraceSegment};
 pub use json::{json_obj, JsonParseError, JsonValue};
 pub use ledger_export::{render_evidence_index_markdown, render_workloads_csv};
+pub use merkle_audit::{BundleMerkleTree, MerkleInclusionProof, MerkleProofStep};
 pub use migration::{migrate_json_checkpoint_v0_to_v1, migration_report_to_json, MigrationReport};
 pub use snapshot_diff_bin::{diff_binary_checkpoints, diff_checkpoint_bytes, BinaryCheckpointDiff};
 pub use stream_protocol::{TilePatch, TileStreamFrame};
@@ -175,5 +179,13 @@ mod tests {
         assert!(mrep.valid_after_migration);
         assert!(!mrep.migrated_fields.is_empty());
         assert_eq!(ckpt.config.width, 10);
+
+        let tree = BundleMerkleTree::from_entries(vec![
+            ("win_0".to_string(), b"digest0".to_vec()),
+            ("win_1".to_string(), b"digest1".to_vec()),
+            ("win_2".to_string(), b"digest2".to_vec()),
+        ]);
+        let proof = tree.prove(1).unwrap();
+        assert!(BundleMerkleTree::verify_inclusion(&proof).unwrap());
     }
 }
