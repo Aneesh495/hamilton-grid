@@ -70,6 +70,18 @@ pub enum Command {
         a: String,
         b: String,
     },
+    MerkleProve {
+        bundle: String,
+        out: String,
+    },
+    CompareBundles {
+        a: String,
+        b: String,
+    },
+    TelemetryExport {
+        out_dir: String,
+        seed: u64,
+    },
     Help,
 }
 
@@ -233,6 +245,33 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
                 .cloned()
                 .ok_or_else(|| "diff-ckpt requires --b PATH".to_string())?,
         }),
+        "merkle-prove" => Ok(Command::MerkleProve {
+            bundle: kv
+                .get("bundle")
+                .cloned()
+                .unwrap_or_else(|| "evidence/acceptance_bundle".to_string()),
+            out: kv
+                .get("out")
+                .cloned()
+                .unwrap_or_else(|| "evidence/merkle_proofs.json".to_string()),
+        }),
+        "compare-bundles" => Ok(Command::CompareBundles {
+            a: kv
+                .get("a")
+                .cloned()
+                .ok_or_else(|| "compare-bundles requires --a DIR".to_string())?,
+            b: kv
+                .get("b")
+                .cloned()
+                .ok_or_else(|| "compare-bundles requires --b DIR".to_string())?,
+        }),
+        "telemetry-export" => Ok(Command::TelemetryExport {
+            out_dir: kv
+                .get("out-dir")
+                .cloned()
+                .unwrap_or_else(|| "evidence/telemetry".to_string()),
+            seed: parse_u64(&kv, "seed", 20261213)?,
+        }),
         other => Err(format!("unknown subcommand: {}", other)),
     }
 }
@@ -275,7 +314,10 @@ Usage:
   hamilton-grid archive-bundle [--bundle DIR] [--out-tar PATH]
   hamilton-grid analyze [--out-dir DIR] [--seed S]
   hamilton-grid e2e-harness [--out PATH]
-  hamilton-grid diff-ckpt --a PATH --b PATH",
+  hamilton-grid diff-ckpt --a PATH --b PATH
+  hamilton-grid merkle-prove [--bundle DIR] [--out PATH]
+  hamilton-grid compare-bundles --a DIR --b DIR
+  hamilton-grid telemetry-export [--out-dir DIR] [--seed S]",
         env!("CARGO_PKG_VERSION"),
         hg_core::SIM_SPEC_TAG
     );

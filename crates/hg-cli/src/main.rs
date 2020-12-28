@@ -10,10 +10,12 @@ mod e2e_harness;
 mod full_fill;
 mod golden;
 mod inspect_cmd;
+mod merkle_cmd;
 mod profile_report;
 mod render_ppm;
 mod server;
 mod soak;
+mod telemetry_export;
 
 use cli::{parse_args, print_help, Command};
 use hg_cycle::CyclePattern;
@@ -146,6 +148,15 @@ fn main() -> ExitCode {
         Command::Analyze { out_dir, seed } => analyze_cmd::run_analyze(Path::new(&out_dir), seed),
         Command::E2eHarness { out } => e2e_harness::run_e2e_harness(Path::new(&out)),
         Command::DiffCkpt { a, b } => e2e_harness::run_diff_ckpt(Path::new(&a), Path::new(&b)),
+        Command::MerkleProve { bundle, out } => {
+            merkle_cmd::run_merkle_prove(Path::new(&bundle), Path::new(&out))
+        }
+        Command::CompareBundles { a, b } => {
+            merkle_cmd::run_compare_bundles(Path::new(&a), Path::new(&b))
+        }
+        Command::TelemetryExport { out_dir, seed } => {
+            telemetry_export::run_telemetry_export(Path::new(&out_dir), seed)
+        }
     };
 
     if let Err(e) = res {
