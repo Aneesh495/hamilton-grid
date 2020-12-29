@@ -12,10 +12,12 @@ pub mod cycle_repair;
 pub mod graph_solver;
 pub mod heuristics;
 pub mod hilbert_cycle;
+pub mod parity_repair;
 pub mod path_rejoin;
 pub mod proof_export;
 pub mod shortcut;
 pub mod shortcut_verifier;
+pub mod spatial_router;
 pub mod turn_optimizer;
 pub mod workload;
 
@@ -45,12 +47,14 @@ pub use heuristics::{
     choose_voronoi_territory_dir, evaluate_competitive_strategies, StrategyScorecard,
 };
 pub use hilbert_cycle::build_hilbert_localized_cycle;
+pub use parity_repair::{compute_minimal_parity_repair, describe_repair_coords, ParityRepairPlan};
 pub use path_rejoin::{check_cycle_alignment_and_rejoin, RejoinStatus};
 pub use proof_export::{export_cycle_dot, render_cycle_svg};
 pub use shortcut::{
     choose_certified_shortcut_dir, verify_shortcut_transition, ShortcutConfig, ShortcutDecision,
 };
 pub use shortcut_verifier::{audit_shortcut_invariants_on_adversarial_suite, ShortcutAuditReport};
+pub use spatial_router::{analyze_block_locality, torus_aware_manhattan, BlockLocalityStats};
 pub use workload::{
     build_certified_token_avoid_sim, preregistered_workloads, PreregisteredWorkload,
 };
@@ -280,5 +284,12 @@ mod tests {
         assert!(after_geom.total_turns <= before_geom.total_turns);
         assert!(rep.initial_turns >= rep.final_turns);
         assert!(after_geom.to_json_string().contains("turns_per_1000_cells"));
+
+        let loc = analyze_block_locality(&opt, 4);
+        assert!(loc.locality_ratio > 0.3);
+        let plan = compute_minimal_parity_repair(5, 5, false, &[]);
+        assert!(plan.parity_restored);
+        assert_eq!(plan.evicted_cells.len(), 1);
+        assert_eq!(describe_repair_coords(&plan).len(), 1);
     }
 }
