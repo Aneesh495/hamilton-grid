@@ -1,6 +1,7 @@
 // Main Hamilton Grid browser controller: Web Worker coordination, WebGL2 + Canvas2D
 // viewport-culled rendering, input-to-visible frame latency tracking, pan/zoom, and HUD.
 
+import { renderCoordinateRulerAndContours } from "../render/contour_heatmap.js";
 import { renderCycleDecompositionOverlay } from "../render/cycle_decomposition.js";
 import { renderShortcutRibbons } from "../render/shortcut_ribbon.js";
 import { renderFallbackCanvas2D, renderVectorOverlay } from "../render/canvas_overlay.js";
@@ -30,6 +31,7 @@ import { bindHelpModal, renderHelpContent } from "./help_modal.js";
 import { CertificateInspector } from "./inspector.js";
 import { ReplayTimeline } from "./replay_scrubber.js";
 import { ScalingExplorerPanel } from "./scaling_explorer.js";
+import { TelemetryExportPanel } from "./telemetry_export_panel.js";
 import { TopologyLabPanel } from "./topology_lab.js";
 import { TournamentPanel } from "./tournament_panel.js";
 import { NativeBridgeClient } from "./ws_client.js";
@@ -55,6 +57,7 @@ export class HamiltonApp {
   private readonly scalingExplorer: ScalingExplorerPanel;
   private readonly tournamentPanel: TournamentPanel;
   private readonly cellInspector: CellInspectorHud;
+  private readonly telemetryExporter: TelemetryExportPanel;
 
   private config: SimConfig = defaultConfig1000();
   private themeId: ThemeId = "obsidian";
@@ -154,6 +157,7 @@ export class HamiltonApp {
     this.scalingExplorer = new ScalingExplorerPanel(drawerEl);
     this.tournamentPanel = new TournamentPanel(drawerEl);
     this.cellInspector = new CellInspectorHud(drawerEl);
+    this.telemetryExporter = new TelemetryExportPanel(drawerEl);
 
     this.bindControls();
     this.resizeCanvases();
@@ -241,6 +245,7 @@ export class HamiltonApp {
       this.arenaHud.update(tel, Number(this.config.seed & 0xffffffffn), this.config.mode);
       this.tournamentPanel.setLatestSnapshot(snap);
       this.cellInspector.render(snap);
+      this.telemetryExporter.record(tel);
       void this.scalingExplorer;
     }
   }
@@ -359,6 +364,18 @@ export class HamiltonApp {
         this.showShortcuts,
         snap.cycleSample,
         snap.recentArcs,
+        palette,
+      );
+      renderCoordinateRulerAndContours(
+        octx,
+        cw,
+        ch,
+        gridW,
+        gridH,
+        this.viewMinX,
+        this.viewMinY,
+        this.viewMaxX,
+        this.viewMaxY,
         palette,
       );
       if (this.showCycle && gridW > 0) {
