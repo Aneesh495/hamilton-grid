@@ -1,7 +1,10 @@
 //! Topological state-graph verification, shortcut heatmap analytics,
 //! scaling-law curve fitting, and topology matrix cataloging for Hamilton Grid.
 
+pub mod batch_materializer_audit;
 pub mod cycle_spectral;
+pub mod hazard_avoidance_study;
+pub mod rng_autocorr;
 pub mod scaling_laws;
 pub mod shortcut_advisor;
 pub mod shortcut_heatmap;
@@ -9,7 +12,12 @@ pub mod state_graph;
 pub mod topology_catalog;
 pub mod workload_matrix;
 
+pub use batch_materializer_audit::{audit_batch_materialization_milestones, BatchMilestoneAudit};
 pub use cycle_spectral::{analyze_cycle_spectral_and_jumps, CycleSpectralProfile};
+pub use hazard_avoidance_study::{run_hazard_avoidance_study, HazardAvoidanceTrial};
+pub use rng_autocorr::{
+    audit_all_rng_deep_diagnostics, evaluate_rng_deep_diagnostics, RngDeepDiagnostics,
+};
 pub use scaling_laws::{
     fit_power_law_ols, run_scaling_law_benchmark, PowerLawFit, ScalingReport, ScalingSample,
 };
@@ -105,5 +113,17 @@ mod tests {
         assert_eq!(pat_rows.len(), 5);
         assert!(pat_rows.iter().all(|r| r.victory));
         assert!(pattern_matrix_to_csv(&pat_rows).contains("block_quad_itai"));
+
+        let rngs = audit_all_rng_deep_diagnostics(2026);
+        assert_eq!(rngs.len(), 3);
+        assert!(rngs.iter().all(|r| r.passed));
+
+        let haz = run_hazard_avoidance_study(2026).unwrap();
+        assert_eq!(haz.len(), 5);
+        assert!(haz.iter().all(|t| t.viable && t.deaths == 0));
+
+        let milestones = audit_batch_materialization_milestones(20, 2026).unwrap();
+        assert_eq!(milestones.len(), 5);
+        assert!(milestones.iter().all(|m| m.invariant_ok && m.next_food_raw_match_ok));
     }
 }
