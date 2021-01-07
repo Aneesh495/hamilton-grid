@@ -2,11 +2,13 @@
 //! cryptographic digests, JSON codec, and evidence bundle persistence.
 
 pub mod archive_tar;
+pub mod audit_index_db;
 pub mod audit_query;
 pub mod branch_audit;
 pub mod bundle_compare;
 pub mod codec;
 pub mod crypto;
+pub mod csv_json_bridge;
 pub mod evidence;
 pub mod format;
 pub mod json;
@@ -18,11 +20,13 @@ pub mod stream_protocol;
 pub mod stream_recorder;
 
 pub use archive_tar::create_deterministic_tar;
+pub use audit_index_db::{AuditWindowIndex, AuditWindowIndexEntry};
 pub use audit_query::{run_counterfactual_branch, BranchReplayComparison};
 pub use branch_audit::{AuditWindowNode, BranchableAuditLog};
 pub use bundle_compare::{compare_evidence_bundles, BundleComparisonReport};
 pub use codec::{compress_lossless, decompress_lossless, PackedActions};
 pub use crypto::{base64_encode, crc32c, from_hex, sha256_bytes, sha256_hex, to_hex, Sha256};
+pub use csv_json_bridge::CsvTable;
 pub use evidence::{
     verify_bundle_manifest, write_bundle_manifest, EvidenceItem, GateStatus, HardwareProfile,
     ManifestEntry,
@@ -187,5 +191,21 @@ mod tests {
         ]);
         let proof = tree.prove(1).unwrap();
         assert!(BundleMerkleTree::verify_inclusion(&proof).unwrap());
+
+        let csv_tbl = CsvTable::parse("id,score,ok\na,12,true\n\"b,2\",9.5,false\n").unwrap();
+        assert_eq!(csv_tbl.rows.len(), 2);
+        assert!(csv_tbl.to_json_array().as_arr().unwrap().len() == 2);
+        assert!(csv_tbl.to_csv_string().contains("\"b,2\""));
+
+        let mut idx_db = AuditWindowIndex::new();
+        idx_db
+            .append(AuditWindowIndexEntry::from_u64_digests(0, 0, 100, 0x11, 0x22, true))
+            .unwrap();
+        idx_db
+            .append(AuditWindowIndexEntry::from_u64_digests(1, 100, 250, 0x22, 0x33, true))
+            .unwrap();
+        let bytes = idx_db.encode_bytes();
+        let dec = AuditWindowIndex::decode_bytes(&bytes).unwrap();
+        assert_eq!(dec.find_window_for_tick(175).unwrap().window_id, 1);
     }
 }
