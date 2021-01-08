@@ -82,6 +82,15 @@ pub enum Command {
         out_dir: String,
         seed: u64,
     },
+    AdversarialSuite {
+        out: String,
+        seed: u64,
+    },
+    RepairParity {
+        width: u32,
+        height: u32,
+        wrap: bool,
+    },
     Help,
 }
 
@@ -272,6 +281,18 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
                 .unwrap_or_else(|| "evidence/telemetry".to_string()),
             seed: parse_u64(&kv, "seed", 20261213)?,
         }),
+        "adversarial-suite" => Ok(Command::AdversarialSuite {
+            out: kv
+                .get("out")
+                .cloned()
+                .unwrap_or_else(|| "evidence/adversarial_suite.json".to_string()),
+            seed: parse_u64(&kv, "seed", 20261213)?,
+        }),
+        "repair-parity" => Ok(Command::RepairParity {
+            width: parse_u32(&kv, "width", 15)?,
+            height: parse_u32(&kv, "height", 15)?,
+            wrap: kv.get("wrap").map(|v| v == "true" || v == "1").unwrap_or(false),
+        }),
         other => Err(format!("unknown subcommand: {}", other)),
     }
 }
@@ -317,7 +338,9 @@ Usage:
   hamilton-grid diff-ckpt --a PATH --b PATH
   hamilton-grid merkle-prove [--bundle DIR] [--out PATH]
   hamilton-grid compare-bundles --a DIR --b DIR
-  hamilton-grid telemetry-export [--out-dir DIR] [--seed S]",
+  hamilton-grid telemetry-export [--out-dir DIR] [--seed S]
+  hamilton-grid adversarial-suite [--out PATH] [--seed S]
+  hamilton-grid repair-parity [--width N] [--height M] [--wrap]",
         env!("CARGO_PKG_VERSION"),
         hg_core::SIM_SPEC_TAG
     );

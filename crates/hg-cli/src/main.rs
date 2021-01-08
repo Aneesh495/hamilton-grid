@@ -1,4 +1,5 @@
 mod acceptance;
+mod adversarial_suite_cmd;
 mod analyze_cmd;
 mod bench;
 mod campaign;
@@ -11,6 +12,7 @@ mod full_fill;
 mod golden;
 mod inspect_cmd;
 mod merkle_cmd;
+mod parity_repair_cmd;
 mod profile_report;
 mod render_ppm;
 mod server;
@@ -157,6 +159,14 @@ fn main() -> ExitCode {
         Command::TelemetryExport { out_dir, seed } => {
             telemetry_export::run_telemetry_export(Path::new(&out_dir), seed)
         }
+        Command::AdversarialSuite { out, seed } => {
+            adversarial_suite_cmd::run_adversarial_suite(Path::new(&out), seed)
+        }
+        Command::RepairParity {
+            width,
+            height,
+            wrap,
+        } => parity_repair_cmd::run_repair_parity(width, height, wrap),
     };
 
     if let Err(e) = res {
