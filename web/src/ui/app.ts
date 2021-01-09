@@ -3,6 +3,7 @@
 
 import { renderCoordinateRulerAndContours } from "../render/contour_heatmap.js";
 import { renderCycleDecompositionOverlay } from "../render/cycle_decomposition.js";
+import { renderQuadtreeBlockOverlay } from "../render/quadtree_hud.js";
 import { renderShortcutRibbons } from "../render/shortcut_ribbon.js";
 import { renderFallbackCanvas2D, renderVectorOverlay } from "../render/canvas_overlay.js";
 import { MacroMinimap } from "../render/mipmap_renderer.js";
@@ -416,6 +417,23 @@ export class HamiltonApp {
           palette,
         );
       }
+      renderQuadtreeBlockOverlay(
+        octx,
+        cw,
+        ch,
+        gridW,
+        gridH,
+        snap.viewX0,
+        snap.viewY0,
+        snap.gridW,
+        snap.gridH,
+        snap.kinds,
+        this.viewMinX,
+        this.viewMinY,
+        this.viewMaxX,
+        this.viewMaxY,
+        palette,
+      );
       drawMicroDetails(
         octx,
         cw,

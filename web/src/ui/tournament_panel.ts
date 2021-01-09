@@ -1,9 +1,8 @@
 // Interactive Policy Duel, 3-bit Bitplane Compressor, and 2x2 Plaquette Turn Optimizer
 // panel inside the browser telemetry drawer.
 
+import { runBrowserBatchAndSurgeryAudit } from "../sim/batch_fill_audit.js";
 import { encodeOccupancyBitplane, decodeOccupancyBitplane } from "../sim/bitplane_codec.js";
-import { CycleTable } from "../sim/cycle.js";
-import { optimizeBrowserCycleTurns } from "../sim/turn_optimizer.js";
 import { WorkerSnapshotPayload } from "../sim/worker.js";
 
 export class TournamentPanel {
@@ -34,10 +33,8 @@ export class TournamentPanel {
     `;
 
     this.host.querySelector("#btn-opt-turns")?.addEventListener("click", () => {
-      const tbl = CycleTable.build(16, 16, false, "block_quad_itai");
-      if (!tbl) return;
-      const res = optimizeBrowserCycleTurns(tbl, 4);
-      this.statusText = `16x16 BlockQuad: ${res.report.initialTurns} -> ${res.report.finalTurns} turns (-${res.report.turnsReduced}, ${res.report.reductionPct.toFixed(1)}%, flips=${res.report.flipsAccepted}, max_corridor=${res.report.maxCorridorLen})`;
+      const res = runBrowserBatchAndSurgeryAudit(16, 2026n);
+      this.statusText = `16x16 BlockQuad Surgery+Fill: ${res.turnsBeforeOpt} -> ${res.turnsAfterOpt} turns, batched_ticks=${res.batchedTicks.toLocaleString()}, victory=${res.victory}`;
       const el = this.host?.querySelector("#tournament-out");
       if (el) el.textContent = this.statusText;
     });
