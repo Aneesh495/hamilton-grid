@@ -4,6 +4,7 @@
 pub mod adversarial_gen;
 pub mod avoid_corridor;
 pub mod batch_fill;
+pub mod bridge_detector;
 pub mod builder;
 pub mod checker;
 pub mod competitive;
@@ -29,6 +30,7 @@ pub use batch_fill::{
     flush_to_contiguous_cycle, is_body_contiguous_on_cycle, verify_contiguous_batch_against_raw,
     ContiguousBatchRunner,
 };
+pub use bridge_detector::{analyze_biconnectivity_and_bridges, BiconnectedReport};
 pub use builder::{CycleBuildError, CyclePattern, CycleTable};
 pub use checker::{
     exhaustive_tiny_state_walk, verify_cycle_certificate, verify_monotone_body_order,
@@ -291,5 +293,16 @@ mod tests {
         assert!(plan.parity_restored);
         assert_eq!(plan.evicted_cells.len(), 1);
         assert_eq!(describe_repair_coords(&plan).len(), 1);
+
+        let mut bridge_mask = vec![false; 36];
+        for y in 0..6usize {
+            if y != 2 {
+                bridge_mask[y * 6 + 3] = true;
+            }
+        }
+        let bcc = analyze_biconnectivity_and_bridges(6, 6, false, &bridge_mask);
+        assert!(!bcc.is_2_connected);
+        assert!(!bcc.articulation_vertices.is_empty());
+        assert!(!bcc.recommended_unblock_cells.is_empty());
     }
 }
