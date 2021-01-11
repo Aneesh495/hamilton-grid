@@ -8,6 +8,7 @@ pub mod neg_controls;
 pub mod property_audit;
 pub mod replay_bundle_audit;
 pub mod replay_diff;
+pub mod report_validator;
 pub mod soak_audit;
 pub mod soak_drift_monitor;
 pub mod stats;
@@ -25,6 +26,7 @@ pub use replay_bundle_audit::{
     DistributionSummary, MultiSeedConvergenceReport,
 };
 pub use replay_diff::{inspect_checkpoint_file, inspect_delta_file, render_ascii_window};
+pub use report_validator::{validate_bundle_arithmetic_claims, ClaimValidationResult};
 pub use soak_audit::{audit_soak_directory, SoakAuditResult};
 pub use soak_drift_monitor::{analyze_soak_drift, DriftTrendReport, SoakHeartbeatPoint};
 pub use stats::{
@@ -170,6 +172,8 @@ mod tests {
 
         let deep = deep_audit_evidence_bundle(&bundle_dir).unwrap();
         assert!(deep.manifest_ok && deep.verifier_ok && deep.reject_codes.is_empty());
+        let claims = validate_bundle_arithmetic_claims(&bundle_dir);
+        assert!(claims.passed, "claims validation failed: {:?}", claims.failures);
 
         let conv = run_multi_seed_convergence_audit(12, 12, 2026, 4).unwrap();
         assert_eq!(conv.victories, 4);

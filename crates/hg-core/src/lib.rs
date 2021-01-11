@@ -2,6 +2,7 @@
 //! scalar reference oracle, and certified pure-cycle batching for Hamilton Grid.
 
 pub mod arena_gen;
+pub mod ascii_art;
 pub mod batch;
 pub mod bitgrid_ops;
 pub mod bitplane_codec;
@@ -26,6 +27,7 @@ pub use arena_gen::{
     generate_connected_obstacles, infinite_chunk_obstacle, repair_obstacle_connectivity,
     ArenaBiome, ConnectivityRepairReport,
 };
+pub use ascii_art::{render_cycle_direction_glyphs, render_grid_window, AsciiStyle};
 pub use batch::{
     apply_proven_pure_cycle_batch, compute_proven_pure_cycle_skip, verify_batch_equivalence,
     BatchSkipProof,
@@ -308,5 +310,10 @@ mod tests {
         }
         assert!((mom.mean() - 5.0).abs() < 1e-9);
         assert!((mom.std_dev() - 2.138089935).abs() < 1e-5);
+
+        let art = render_grid_window(&sim, 0, 0, 12, 12, AsciiStyle::UnicodeBox);
+        assert!(art.contains("┌") && art.contains("tick=15"));
+        let glyphs = render_cycle_direction_glyphs(2, 2, &[1, 2, 0, 3]);
+        assert!(glyphs.contains('→'));
     }
 }
