@@ -2,6 +2,7 @@
 // viewport-culled rendering, input-to-visible frame latency tracking, pan/zoom, and HUD.
 
 import { renderCoordinateRulerAndContours } from "../render/contour_heatmap.js";
+import { renderZoomedCycleChevrons } from "../render/cycle_arrows.js";
 import { renderCycleDecompositionOverlay } from "../render/cycle_decomposition.js";
 import { renderQuadtreeBlockOverlay } from "../render/quadtree_hud.js";
 import { renderShortcutRibbons } from "../render/shortcut_ribbon.js";
@@ -24,6 +25,7 @@ import {
 import { WorkerRequest, WorkerSnapshotPayload } from "../sim/worker.js";
 import { ArenaHudPanel } from "./arena_hud.js";
 import { SynthAudio } from "./audio.js";
+import { FrameBudgetTracker } from "./benchmark_compare.js";
 import { runInBrowserDiagnostics } from "./benchmark_panel.js";
 import { CellInspectorHud } from "./cell_inspector_hud.js";
 import { formatCompact, SparklineChart } from "./charts.js";
@@ -59,6 +61,7 @@ export class HamiltonApp {
   private readonly tournamentPanel: TournamentPanel;
   private readonly cellInspector: CellInspectorHud;
   private readonly telemetryExporter: TelemetryExportPanel;
+  private readonly frameBudget: FrameBudgetTracker;
 
   private config: SimConfig = defaultConfig1000();
   private themeId: ThemeId = "obsidian";
@@ -159,6 +162,7 @@ export class HamiltonApp {
     this.tournamentPanel = new TournamentPanel(drawerEl);
     this.cellInspector = new CellInspectorHud(drawerEl);
     this.telemetryExporter = new TelemetryExportPanel(drawerEl);
+    this.frameBudget = new FrameBudgetTracker(drawerEl);
 
     this.bindControls();
     this.resizeCanvases();
@@ -247,6 +251,7 @@ export class HamiltonApp {
       this.tournamentPanel.setLatestSnapshot(snap);
       this.cellInspector.render(snap);
       this.telemetryExporter.record(tel);
+      this.frameBudget.observeFrame(performance.now(), tel.tpsMeasured);
       void this.scalingExplorer;
     }
   }
@@ -396,6 +401,18 @@ export class HamiltonApp {
           snap.telemetry.tailY,
           snap.telemetry.foodX,
           snap.telemetry.foodY,
+          palette,
+        );
+        renderZoomedCycleChevrons(
+          octx,
+          cw,
+          ch,
+          gridW,
+          snap.cycleSample,
+          this.viewMinX,
+          this.viewMinY,
+          this.viewMaxX,
+          this.viewMaxY,
           palette,
         );
       }

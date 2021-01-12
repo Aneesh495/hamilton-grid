@@ -15,6 +15,7 @@ pub mod json;
 pub mod ledger_export;
 pub mod merkle_audit;
 pub mod migration;
+pub mod provenance;
 pub mod snapshot_diff_bin;
 pub mod stream_protocol;
 pub mod stream_recorder;
@@ -36,6 +37,7 @@ pub use json::{json_obj, JsonParseError, JsonValue};
 pub use ledger_export::{render_evidence_index_markdown, render_workloads_csv};
 pub use merkle_audit::{BundleMerkleTree, MerkleInclusionProof, MerkleProofStep};
 pub use migration::{migrate_json_checkpoint_v0_to_v1, migration_report_to_json, MigrationReport};
+pub use provenance::ProvenanceRecord;
 pub use snapshot_diff_bin::{diff_binary_checkpoints, diff_checkpoint_bytes, BinaryCheckpointDiff};
 pub use stream_protocol::{TilePatch, TileStreamFrame};
 pub use stream_recorder::{IndexedTileRecording, StreamIndexEntry};
@@ -207,5 +209,9 @@ mod tests {
         let bytes = idx_db.encode_bytes();
         let dec = AuditWindowIndex::decode_bytes(&bytes).unwrap();
         assert_eq!(dec.find_window_for_tick(175).unwrap().window_id, 1);
+
+        let prov = ProvenanceRecord::capture(None);
+        assert!(prov.cpu_threads >= 1);
+        assert!(prov.to_json().get("spec_version").is_some());
     }
 }

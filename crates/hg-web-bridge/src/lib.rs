@@ -4,6 +4,7 @@
 pub mod arena_stream;
 pub mod command_router;
 pub mod metrics_prom;
+pub mod prom_alerts;
 pub mod replay_streamer;
 pub mod session_recorder;
 pub mod tile_session;
@@ -11,6 +12,7 @@ pub mod tile_session;
 pub use arena_stream::{sample_arena_viewport, ArenaViewportSlice};
 pub use command_router::{dispatch_bridge_command, BridgeCommand};
 pub use metrics_prom::{handle_arena_probe, handle_topology_lab_query, render_openmetrics_text};
+pub use prom_alerts::{evaluate_session_slo, HealthSloEvaluation};
 pub use replay_streamer::ReplayScrubber;
 pub use session_recorder::LiveSessionRecorder;
 pub use tile_session::{StreamSession, ViewportRect};
@@ -73,5 +75,9 @@ mod tests {
 
         let vs = sample_arena_viewport(2026, hg_core::WorldPos::new(128, -96), 24, 24);
         assert_eq!(vs.width, 24);
+
+        let slo = evaluate_session_slo(&sess, 64 * 1024 * 1024);
+        assert_eq!(slo.status, "healthy");
+        assert!(slo.zero_resets_ok && slo.memory_budget_ok);
     }
 }
