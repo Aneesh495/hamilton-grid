@@ -10,8 +10,8 @@ use hg_cycle::{
 };
 use hg_replay::{base64_encode, json_obj, CheckpointData, DeltaTraceSegment, JsonValue};
 use hg_web_bridge::{
-    dispatch_bridge_command, handle_arena_probe, handle_topology_lab_query, render_openmetrics_text,
-    BridgeCommand, StreamSession,
+    dispatch_bridge_command, evaluate_session_slo, handle_arena_probe, handle_topology_lab_query,
+    render_openmetrics_text, BridgeCommand, StreamSession,
 };
 use std::collections::BTreeMap;
 use std::fs;
@@ -388,6 +388,16 @@ fn handle_api_get(
             let mut guard = session.lock().map_err(|_| "lock poisoned")?;
             let val = dispatch_bridge_command(&mut guard.bridge_session, BridgeCommand::EncodeBitplane)?;
             write_http_response(stream, 200, "application/json", val.to_compact_string().as_bytes())
+        }
+        "/api/health-slo" => {
+            let guard = session.lock().map_err(|_| "lock poisoned")?;
+            let slo = evaluate_session_slo(&guard.bridge_session, 128 * 1024 * 1024);
+            write_http_response(
+                stream,
+                200,
+                "application/json",
+                slo.to_json().to_compact_string().as_bytes(),
+            )
         }
         "/api/dense-tail-replay" => {
             let guard = session.lock().map_err(|_| "lock poisoned")?;
