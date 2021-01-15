@@ -7,6 +7,7 @@ pub mod batch;
 pub mod bitgrid_ops;
 pub mod bitplane_codec;
 pub mod body_ring;
+pub mod canonical_diff_log;
 pub mod canonical_hash;
 pub mod coords;
 pub mod engine;
@@ -41,6 +42,7 @@ pub use bitplane_codec::{
     BitplaneStats,
 };
 pub use body_ring::{DenseBodyRing, SparseBodyRing};
+pub use canonical_diff_log::{ChainedStateLink, HashChainedAuditTrail};
 pub use canonical_hash::{describe_terminal, diff_snapshots, full_canonical_digest, SnapshotDiff};
 pub use coords::{are_adjacent, dir_between_indices, step_index, Dir, GridPos, WorldPos};
 pub use engine::{DenseSim, SimSnapshot, SparseSim, StepOutcome};
@@ -315,5 +317,11 @@ mod tests {
         assert!(art.contains("┌") && art.contains("tick=15"));
         let glyphs = render_cycle_direction_glyphs(2, 2, &[1, 2, 0, 3]);
         assert!(glyphs.contains('→'));
+
+        let mut chain = HashChainedAuditTrail::new(42);
+        chain.record(&sim);
+        sim.step(Dir::Down);
+        chain.record(&sim);
+        assert_eq!(chain.verify_chain(42).unwrap(), 2);
     }
 }

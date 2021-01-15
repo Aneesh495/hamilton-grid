@@ -91,6 +91,10 @@ pub enum Command {
         height: u32,
         wrap: bool,
     },
+    ProvenanceAudit {
+        out: String,
+        seed: u64,
+    },
     Help,
 }
 
@@ -293,6 +297,13 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
             height: parse_u32(&kv, "height", 15)?,
             wrap: kv.get("wrap").map(|v| v == "true" || v == "1").unwrap_or(false),
         }),
+        "provenance-audit" => Ok(Command::ProvenanceAudit {
+            out: kv
+                .get("out")
+                .cloned()
+                .unwrap_or_else(|| "evidence/provenance_audit.json".to_string()),
+            seed: parse_u64(&kv, "seed", 20261213)?,
+        }),
         other => Err(format!("unknown subcommand: {}", other)),
     }
 }
@@ -340,7 +351,8 @@ Usage:
   hamilton-grid compare-bundles --a DIR --b DIR
   hamilton-grid telemetry-export [--out-dir DIR] [--seed S]
   hamilton-grid adversarial-suite [--out PATH] [--seed S]
-  hamilton-grid repair-parity [--width N] [--height M] [--wrap]",
+  hamilton-grid repair-parity [--width N] [--height M] [--wrap]
+  hamilton-grid provenance-audit [--out PATH] [--seed S]",
         env!("CARGO_PKG_VERSION"),
         hg_core::SIM_SPEC_TAG
     );
