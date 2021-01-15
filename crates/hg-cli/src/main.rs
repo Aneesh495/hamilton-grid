@@ -14,6 +14,7 @@ mod inspect_cmd;
 mod merkle_cmd;
 mod parity_repair_cmd;
 mod profile_report;
+mod provenance_cmd;
 mod render_ppm;
 mod server;
 mod soak;
@@ -167,6 +168,9 @@ fn main() -> ExitCode {
             height,
             wrap,
         } => parity_repair_cmd::run_repair_parity(width, height, wrap),
+        Command::ProvenanceAudit { out, seed } => {
+            provenance_cmd::run_provenance_and_audit(Path::new(&out), seed)
+        }
     };
 
     if let Err(e) = res {

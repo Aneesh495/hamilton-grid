@@ -8,6 +8,7 @@ pub mod neg_controls;
 pub mod property_audit;
 pub mod replay_bundle_audit;
 pub mod replay_diff;
+pub mod replay_fuzz_harness;
 pub mod report_validator;
 pub mod soak_audit;
 pub mod soak_drift_monitor;
@@ -26,6 +27,7 @@ pub use replay_bundle_audit::{
     DistributionSummary, MultiSeedConvergenceReport,
 };
 pub use replay_diff::{inspect_checkpoint_file, inspect_delta_file, render_ascii_window};
+pub use replay_fuzz_harness::{run_deterministic_fuzz_harness, FuzzHarnessSummary};
 pub use report_validator::{validate_bundle_arithmetic_claims, ClaimValidationResult};
 pub use soak_audit::{audit_soak_directory, SoakAuditResult};
 pub use soak_drift_monitor::{analyze_soak_drift, DriftTrendReport, SoakHeartbeatPoint};
@@ -202,6 +204,8 @@ mod tests {
         assert!(surg.passed, "cycle surgery audit failed: {:?}", surg.failure_detail);
         let diff_mat = run_differential_matrix_audit(2026);
         assert!(diff_mat.all_passed, "diff matrix failed: {:?}", diff_mat.first_error);
+        let fuzz = run_deterministic_fuzz_harness(2026);
+        assert!(fuzz.passed, "fuzz failed: {:?}", fuzz.first_failure);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }
