@@ -34,6 +34,7 @@ import { bindHelpModal, renderHelpContent } from "./help_modal.js";
 import { CertificateInspector } from "./inspector.js";
 import { ReplayTimeline } from "./replay_scrubber.js";
 import { ScalingExplorerPanel } from "./scaling_explorer.js";
+import { ShortcutHistogramPanel } from "./shortcuts_histogram.js";
 import { TelemetryExportPanel } from "./telemetry_export_panel.js";
 import { TopologyLabPanel } from "./topology_lab.js";
 import { TournamentPanel } from "./tournament_panel.js";
@@ -62,6 +63,7 @@ export class HamiltonApp {
   private readonly cellInspector: CellInspectorHud;
   private readonly telemetryExporter: TelemetryExportPanel;
   private readonly frameBudget: FrameBudgetTracker;
+  private readonly shortcutHist: ShortcutHistogramPanel;
 
   private config: SimConfig = defaultConfig1000();
   private themeId: ThemeId = "obsidian";
@@ -163,6 +165,7 @@ export class HamiltonApp {
     this.cellInspector = new CellInspectorHud(drawerEl);
     this.telemetryExporter = new TelemetryExportPanel(drawerEl);
     this.frameBudget = new FrameBudgetTracker(drawerEl);
+    this.shortcutHist = new ShortcutHistogramPanel(drawerEl);
 
     this.bindControls();
     this.resizeCanvases();
@@ -252,6 +255,7 @@ export class HamiltonApp {
       this.cellInspector.render(snap);
       this.telemetryExporter.record(tel);
       this.frameBudget.observeFrame(performance.now(), tel.tpsMeasured);
+      this.shortcutHist.observeArcs(snap.recentArcs, tel.tick, tel.length);
       void this.scalingExplorer;
     }
   }
