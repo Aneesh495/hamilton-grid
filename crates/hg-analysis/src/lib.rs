@@ -2,6 +2,7 @@
 //! scaling-law curve fitting, and topology matrix cataloging for Hamilton Grid.
 
 pub mod batch_materializer_audit;
+pub mod corridor_bottleneck;
 pub mod cycle_spectral;
 pub mod hazard_avoidance_study;
 pub mod rng_autocorr;
@@ -13,6 +14,7 @@ pub mod topology_catalog;
 pub mod workload_matrix;
 
 pub use batch_materializer_audit::{audit_batch_materialization_milestones, BatchMilestoneAudit};
+pub use corridor_bottleneck::{analyze_corridor_bottlenecks, BottleneckProfile};
 pub use cycle_spectral::{analyze_cycle_spectral_and_jumps, CycleSpectralProfile};
 pub use hazard_avoidance_study::{run_hazard_avoidance_study, HazardAvoidanceTrial};
 pub use rng_autocorr::{
@@ -125,5 +127,9 @@ mod tests {
         let milestones = audit_batch_materialization_milestones(20, 2026).unwrap();
         assert_eq!(milestones.len(), 5);
         assert!(milestones.iter().all(|m| m.invariant_ok && m.next_food_raw_match_ok));
+
+        let bn = analyze_corridor_bottlenecks(8, 8, false, &[false; 64]);
+        assert_eq!(bn.playable_cells, 64);
+        assert_eq!(bn.narrowest_row_gap, 8);
     }
 }

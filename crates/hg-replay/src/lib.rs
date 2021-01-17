@@ -16,6 +16,7 @@ pub mod ledger_export;
 pub mod merkle_audit;
 pub mod migration;
 pub mod provenance;
+pub mod snapshot_compress;
 pub mod snapshot_diff_bin;
 pub mod stream_protocol;
 pub mod stream_recorder;
@@ -38,6 +39,7 @@ pub use ledger_export::{render_evidence_index_markdown, render_workloads_csv};
 pub use merkle_audit::{BundleMerkleTree, MerkleInclusionProof, MerkleProofStep};
 pub use migration::{migrate_json_checkpoint_v0_to_v1, migration_report_to_json, MigrationReport};
 pub use provenance::ProvenanceRecord;
+pub use snapshot_compress::{apply_occupancy_diff, encode_occupancy_diff, DiffSnapshotPatch};
 pub use snapshot_diff_bin::{diff_binary_checkpoints, diff_checkpoint_bytes, BinaryCheckpointDiff};
 pub use stream_protocol::{TilePatch, TileStreamFrame};
 pub use stream_recorder::{IndexedTileRecording, StreamIndexEntry};
@@ -213,5 +215,14 @@ mod tests {
         let prov = ProvenanceRecord::capture(None);
         assert!(prov.cpu_threads >= 1);
         assert!(prov.to_json().get("spec_version").is_some());
+
+        let base = vec![0u8; 256];
+        let mut nxt = base.clone();
+        nxt[10] = 2;
+        nxt[11] = 1;
+        let diff = encode_occupancy_diff(&base, &nxt).unwrap();
+        assert_eq!(diff.changed_cells, 2);
+        let applied = apply_occupancy_diff(&base, &diff.bytes).unwrap();
+        assert_eq!(applied, nxt);
     }
 }
