@@ -1,0 +1,62 @@
+name: Hamilton Grid CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust-and-sim-verification:
+    name: Rust Workspace Build, Unit Tests & Harnesses
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.toml') }}
+
+      - name: Build release binary
+        run: cargo build --workspace --release
+
+      - name: Run full workspace unit & verification test suite
+        run: cargo test --workspace --release
+
+      - name: Run deterministic cycle certification & adversarial stress harnesses
+        run: |
+          mkdir -p /tmp/hg_ci
+          ./target/release/hamilton-grid doctor
+          ./target/release/hamilton-grid cycle-test --out /tmp/hg_ci/cycle_test.json
+          ./target/release/hamilton-grid e2e-harness --out /tmp/hg_ci/e2e.json
+          ./target/release/hamilton-grid adversarial-suite --out /tmp/hg_ci/adv.json
+          ./target/release/hamilton-grid provenance-audit --out /tmp/hg_ci/prov.json
+          rm -rf /tmp/hg_ci
+
+  web-typecheck-and-docs-lint:
+    name: Browser TypeScript Check & Documentation Style Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node & Python
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Compile browser WebGL2/Worker TypeScript cleanly
+        run: npx --yes -p typescript tsc -p web/tsconfig.json
+
+      - name: Enforce documentation formatting and prose policy
+        run: python3 scripts/lint_docs.py

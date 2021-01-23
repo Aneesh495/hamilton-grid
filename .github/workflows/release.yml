@@ -1,0 +1,54 @@
+name: Hamilton Grid Prerelease Packaging
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish-assets:
+    name: Build Release Bundle (${{ matrix.os }})
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target_label: linux-x86_64
+          - os: macos-latest
+            target_label: macos-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build release binary & browser bundle
+        run: |
+          cargo build -p hg-cli --release
+          cargo test --workspace --release
+          npx --yes -p typescript tsc -p web/tsconfig.json
+
+      - name: Package platform binary, web assets & verification summary
+        run: |
+          mkdir -p dist_pkg
+          cp target/release/hamilton-grid dist_pkg/hamilton-grid-${{ matrix.target_label }}
+          chmod +x dist_pkg/hamilton-grid-${{ matrix.target_label }}
+          tar -czf dist_pkg/hamilton-grid-web-${{ matrix.target_label }}.tar.gz web/
+          ./target/release/hamilton-grid cycle-test --out dist_pkg/cycle_test_${{ matrix.target_label }}.json
+          ./target/release/hamilton-grid adversarial-suite --out dist_pkg/adversarial_${{ matrix.target_label }}.json
+          ./target/release/hamilton-grid golden-vectors --out dist_pkg/golden_vectors_${{ matrix.target_label }}.json
+          (cd dist_pkg && shasum -a 256 * > SHA256SUMS-${{ matrix.target_label }}.txt || cd dist_pkg && sha256sum * > SHA256SUMS-${{ matrix.target_label }}.txt)
+
+      - name: Upload release assets to GitHub tag
+        uses: softprops/action-gh-release@v2
+        with:
+          prerelease: true
+          files: dist_pkg/*
