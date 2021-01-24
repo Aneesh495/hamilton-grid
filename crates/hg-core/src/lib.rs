@@ -10,6 +10,7 @@ pub mod body_ring;
 pub mod canonical_diff_log;
 pub mod canonical_hash;
 pub mod coords;
+pub mod dense_rle_codec;
 pub mod engine;
 pub mod fenwick_sim;
 pub mod invariant_trace;
@@ -45,6 +46,7 @@ pub use body_ring::{DenseBodyRing, SparseBodyRing};
 pub use canonical_diff_log::{ChainedStateLink, HashChainedAuditTrail};
 pub use canonical_hash::{describe_terminal, diff_snapshots, full_canonical_digest, SnapshotDiff};
 pub use coords::{are_adjacent, dir_between_indices, step_index, Dir, GridPos, WorldPos};
+pub use dense_rle_codec::{decode_dirs_rle, encode_dirs_rle, RleEncodeStats};
 pub use engine::{DenseSim, SimSnapshot, SparseSim, StepOutcome};
 pub use fenwick_sim::FenwickSim;
 pub use invariant_trace::{AuditEpochRecord, InvariantAuditLedger};
@@ -323,5 +325,11 @@ mod tests {
         sim.step(Dir::Down);
         chain.record(&sim);
         assert_eq!(chain.verify_chain(42).unwrap(), 2);
+
+        let mut dirs = vec![Dir::Right; 120];
+        dirs.extend_from_slice(&[Dir::Down; 15]);
+        let (rle, rstats) = encode_dirs_rle(&dirs);
+        assert!(rstats.bits_per_action < 1.5);
+        assert_eq!(decode_dirs_rle(&rle).unwrap(), dirs);
     }
 }
