@@ -8,6 +8,7 @@ pub mod bridge_detector;
 pub mod builder;
 pub mod checker;
 pub mod competitive;
+pub mod cycle_isomorphism;
 pub mod cycle_metrics;
 pub mod cycle_repair;
 pub mod graph_solver;
@@ -38,6 +39,9 @@ pub use checker::{
 };
 pub use competitive::{
     choose_tail_safe_astar_dir, choose_token_avoid_dir, select_policy_dir, PolicyKind,
+};
+pub use cycle_isomorphism::{
+    apply_dihedral_symmetry, canonical_dihedral_cycle_digest, DihedralSymmetry,
 };
 pub use cycle_metrics::{measure_cycle_geometry, CycleGeometryMetrics};
 pub use cycle_repair::{
@@ -304,5 +308,13 @@ mod tests {
         assert!(!bcc.is_2_connected);
         assert!(!bcc.articulation_vertices.is_empty());
         assert!(!bcc.recommended_unblock_cells.is_empty());
+
+        let base = CycleTable::build(12, 12, false, CyclePattern::CombHorizontal).unwrap();
+        let rot = apply_dihedral_symmetry(&base, DihedralSymmetry::Rot90).unwrap();
+        assert!(verify_cycle_certificate(&rot).valid);
+        assert_eq!(
+            canonical_dihedral_cycle_digest(&base).unwrap(),
+            canonical_dihedral_cycle_digest(&rot).unwrap()
+        );
     }
 }

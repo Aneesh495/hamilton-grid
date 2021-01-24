@@ -3,6 +3,7 @@
 
 pub mod batch_materializer_audit;
 pub mod corridor_bottleneck;
+pub mod corridor_width_map;
 pub mod cycle_spectral;
 pub mod hazard_avoidance_study;
 pub mod rng_autocorr;
@@ -15,6 +16,7 @@ pub mod workload_matrix;
 
 pub use batch_materializer_audit::{audit_batch_materialization_milestones, BatchMilestoneAudit};
 pub use corridor_bottleneck::{analyze_corridor_bottlenecks, BottleneckProfile};
+pub use corridor_width_map::{compute_obstacle_clearance_map, ClearanceMapSummary};
 pub use cycle_spectral::{analyze_cycle_spectral_and_jumps, CycleSpectralProfile};
 pub use hazard_avoidance_study::{run_hazard_avoidance_study, HazardAvoidanceTrial};
 pub use rng_autocorr::{
@@ -131,5 +133,9 @@ mod tests {
         let bn = analyze_corridor_bottlenecks(8, 8, false, &[false; 64]);
         assert_eq!(bn.playable_cells, 64);
         assert_eq!(bn.narrowest_row_gap, 8);
+
+        let (_dist, csum) = compute_obstacle_clearance_map(10, 10, false, &[false; 100]);
+        assert!(csum.max_clearance >= 5);
+        assert!(csum.wide_plaza_cells > 0);
     }
 }

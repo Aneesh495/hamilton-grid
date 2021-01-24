@@ -11,6 +11,7 @@ pub mod replay_diff;
 pub mod replay_fuzz_harness;
 pub mod report_validator;
 pub mod soak_audit;
+pub mod soak_drift_audit_cli;
 pub mod soak_drift_monitor;
 pub mod stats;
 pub mod verifier;
@@ -30,6 +31,7 @@ pub use replay_diff::{inspect_checkpoint_file, inspect_delta_file, render_ascii_
 pub use replay_fuzz_harness::{run_deterministic_fuzz_harness, FuzzHarnessSummary};
 pub use report_validator::{validate_bundle_arithmetic_claims, ClaimValidationResult};
 pub use soak_audit::{audit_soak_directory, SoakAuditResult};
+pub use soak_drift_audit_cli::{audit_soak_report_trends, SoakTrendAudit};
 pub use soak_drift_monitor::{analyze_soak_drift, DriftTrendReport, SoakHeartbeatPoint};
 pub use stats::{
     run_rng_suite_uniformity, run_swap_pool_uniformity_audit, LatencySummary,
@@ -188,6 +190,10 @@ mod tests {
         ];
         let drift = analyze_soak_drift(&pts);
         assert!(drift.memory_stable && drift.throughput_stable);
+
+        let soak_missing = audit_soak_report_trends(&scratch).unwrap();
+        assert!(!soak_missing.passed);
+        assert!(!soak_missing.report_found);
 
         let neg_rep = run_all_semantic_negative_controls(&bundle_dir, &scratch).unwrap();
         assert!(
