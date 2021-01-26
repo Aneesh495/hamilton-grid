@@ -6,12 +6,14 @@ pub mod corridor_bottleneck;
 pub mod corridor_width_map;
 pub mod cycle_spectral;
 pub mod hazard_avoidance_study;
+pub mod multi_seed_matrix;
 pub mod rng_autocorr;
 pub mod scaling_laws;
 pub mod shortcut_advisor;
 pub mod shortcut_heatmap;
 pub mod state_graph;
 pub mod topology_catalog;
+pub mod turn_saving_audit;
 pub mod workload_matrix;
 
 pub use batch_materializer_audit::{audit_batch_materialization_milestones, BatchMilestoneAudit};
@@ -19,6 +21,9 @@ pub use corridor_bottleneck::{analyze_corridor_bottlenecks, BottleneckProfile};
 pub use corridor_width_map::{compute_obstacle_clearance_map, ClearanceMapSummary};
 pub use cycle_spectral::{analyze_cycle_spectral_and_jumps, CycleSpectralProfile};
 pub use hazard_avoidance_study::{run_hazard_avoidance_study, HazardAvoidanceTrial};
+pub use multi_seed_matrix::{
+    evaluate_seeded_pattern_stability, stability_stats_to_csv, SeededPatternStats,
+};
 pub use rng_autocorr::{
     audit_all_rng_deep_diagnostics, evaluate_rng_deep_diagnostics, RngDeepDiagnostics,
 };
@@ -32,6 +37,9 @@ pub use state_graph::{
 };
 pub use topology_catalog::{
     build_default_topology_catalog, catalog_to_csv, catalog_to_json, TopologyCatalogEntry,
+};
+pub use turn_saving_audit::{
+    benchmark_turn_saving_fills, summarize_turn_savings_csv, TurnSavingAuditRow,
 };
 pub use workload_matrix::{pattern_matrix_to_csv, run_cross_pattern_benchmark, PatternMatrixRow};
 
@@ -137,5 +145,15 @@ mod tests {
         let (_dist, csum) = compute_obstacle_clearance_map(10, 10, false, &[false; 100]);
         assert!(csum.max_clearance >= 5);
         assert!(csum.wide_plaza_cells > 0);
+
+        let ts_rows = benchmark_turn_saving_fills(12, 2026).unwrap();
+        assert_eq!(ts_rows.len(), 5);
+        assert!(ts_rows.iter().all(|r| r.both_victorious && r.opt_cycle_turns <= r.raw_cycle_turns));
+        assert!(summarize_turn_savings_csv(&ts_rows).contains("block_quad_itai"));
+
+        let stab = evaluate_seeded_pattern_stability(12, 2026, 2).unwrap();
+        assert_eq!(stab.len(), 4);
+        assert!(stab.iter().all(|r| r.victories == 2));
+        assert!(stability_stats_to_csv(&stab).contains("concentric_spiral"));
     }
 }
