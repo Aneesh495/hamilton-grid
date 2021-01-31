@@ -399,6 +399,25 @@ fn handle_api_get(
                 slo.to_json().to_compact_string().as_bytes(),
             )
         }
+        "/api/turn-optimize" => {
+            let passes = qmap.get("passes").and_then(|v| v.parse().ok()).unwrap_or(2);
+            let mut guard = session.lock().map_err(|_| "lock poisoned")?;
+            let val = dispatch_bridge_command(
+                &mut guard.bridge_session,
+                BridgeCommand::OptimizeCycleTurns { max_passes: passes },
+            )?;
+            write_http_response(stream, 200, "application/json", val.to_compact_string().as_bytes())
+        }
+        "/api/biome-census" => {
+            let seed = qmap.get("seed").and_then(|v| v.parse().ok()).unwrap_or(20261213);
+            let radius = qmap.get("radius").and_then(|v| v.parse().ok()).unwrap_or(2);
+            let mut guard = session.lock().map_err(|_| "lock poisoned")?;
+            let val = dispatch_bridge_command(
+                &mut guard.bridge_session,
+                BridgeCommand::BiomeCensus { seed, radius },
+            )?;
+            write_http_response(stream, 200, "application/json", val.to_compact_string().as_bytes())
+        }
         "/api/dense-tail-replay" => {
             let guard = session.lock().map_err(|_| "lock poisoned")?;
             if let Some((ref ckpt, ref dirs)) = guard.dense_tail_replay {

@@ -1,6 +1,9 @@
 use hg_analysis::{
-    audit_tiny_board_suite, build_default_topology_catalog, catalog_to_csv, catalog_to_json,
-    profile_simulation_heatmap, run_scaling_law_benchmark,
+    audit_all_rng_deep_diagnostics, audit_tiny_board_suite, benchmark_turn_saving_fills,
+    build_default_topology_catalog, catalog_to_csv, catalog_to_json,
+    evaluate_seeded_pattern_stability, profile_simulation_heatmap, run_cross_pattern_benchmark,
+    run_hazard_avoidance_study, run_scaling_law_benchmark, stability_stats_to_csv,
+    summarize_turn_savings_csv,
 };
 use hg_core::{DenseSim, SimConfig};
 use hg_cycle::{choose_certified_shortcut_dir, CyclePattern, CycleTable, ShortcutConfig};
@@ -30,6 +33,11 @@ pub fn run_analyze(out_dir: &Path, seed: u64) -> Result<(), String> {
         hm_sim.step_with_cycle_ranks(d, Some(&hm_cycle.rank));
     }
     let heatmap_prof = profile_simulation_heatmap(&hm_sim, 16, 8);
+    let pattern_rows = run_cross_pattern_benchmark(16, seed)?;
+    let turn_savings = benchmark_turn_saving_fills(16, seed)?;
+    let seed_stability = evaluate_seeded_pattern_stability(16, seed, 4)?;
+    let rng_diag = audit_all_rng_deep_diagnostics(seed);
+    let hazard_study = run_hazard_avoidance_study(seed)?;
 
     let report = json_obj(vec![
         ("seed", JsonValue::Number(seed as f64)),
@@ -40,6 +48,26 @@ pub fn run_analyze(out_dir: &Path, seed: u64) -> Result<(), String> {
         ("scaling_laws", scaling.to_json()),
         ("topology_catalog", catalog_to_json(&catalog)),
         ("spatial_heatmap_128x128", heatmap_prof.to_json()),
+        (
+            "pattern_matrix_16x16",
+            JsonValue::Array(pattern_rows.iter().map(|r| r.to_json()).collect()),
+        ),
+        (
+            "turn_savings_16x16",
+            JsonValue::Array(turn_savings.iter().map(|r| r.to_json()).collect()),
+        ),
+        (
+            "seed_stability_16x16",
+            JsonValue::Array(seed_stability.iter().map(|r| r.to_json()).collect()),
+        ),
+        (
+            "rng_deep_diagnostics",
+            JsonValue::Array(rng_diag.iter().map(|r| r.to_json()).collect()),
+        ),
+        (
+            "hazard_corridor_study",
+            JsonValue::Array(hazard_study.iter().map(|r| r.to_json()).collect()),
+        ),
     ]);
 
     write_atomic_bytes(
@@ -50,6 +78,14 @@ pub fn run_analyze(out_dir: &Path, seed: u64) -> Result<(), String> {
     write_atomic_bytes(
         &out_dir.join("topology_catalog.csv"),
         catalog_to_csv(&catalog).as_bytes(),
+    )?;
+    write_atomic_bytes(
+        &out_dir.join("turn_savings.csv"),
+        summarize_turn_savings_csv(&turn_savings).as_bytes(),
+    )?;
+    write_atomic_bytes(
+        &out_dir.join("pattern_stability.csv"),
+        stability_stats_to_csv(&seed_stability).as_bytes(),
     )?;
 
     println!(
