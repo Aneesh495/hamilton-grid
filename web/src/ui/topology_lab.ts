@@ -100,7 +100,7 @@ export class TopologyLabPanel {
 
   public syncWithConfig(cfg: SimConfig): void {
     if (!this.host || !this.lastAnalysis) return;
-    if (cfg.width <= 32 && cfg.height <= 32) {
+    if (cfg.width >= 2 && cfg.height >= 2 && cfg.width <= 32 && cfg.height <= 32) {
       const wrap = cfg.topology === "torus_wrap";
       const mask = buildObstacleMaskPattern(cfg.width, cfg.height, "empty");
       this.lastAnalysis = runInteractiveTopologyAudit(

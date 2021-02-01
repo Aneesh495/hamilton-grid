@@ -272,6 +272,17 @@ fn handle_api_get(
             .to_compact_string();
             write_http_response(stream, 200, "application/json", body.as_bytes())
         }
+        "/api/status" => {
+            let guard = session.lock().map_err(|_| "lock poisoned")?;
+            let val = json_obj(vec![
+                ("ok", JsonValue::Bool(true)),
+                ("tick", JsonValue::Number(guard.sim.tick as f64)),
+                ("length", JsonValue::Number(guard.sim.body.len() as f64)),
+                ("width", JsonValue::Number(guard.sim.config.width as f64)),
+                ("height", JsonValue::Number(guard.sim.config.height as f64)),
+            ]);
+            write_http_response(stream, 200, "application/json", val.to_compact_string().as_bytes())
+        }
         "/api/state" => {
             let x0 = qmap.get("x").and_then(|v| v.parse().ok()).unwrap_or(0);
             let y0 = qmap.get("y").and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -571,6 +582,10 @@ fn serve_static_file(
     evidence_root: &Path,
 ) -> Result<(), String> {
     let clean = raw_path.trim_start_matches('/');
+    if clean == "favicon.ico" {
+        let svg = b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' fill='#0d9488'/></svg>";
+        return write_http_response(stream, 200, "image/svg+xml", svg);
+    }
     if clean.contains("..") {
         return write_http_response(stream, 403, "text/plain", b"Forbidden");
     }
