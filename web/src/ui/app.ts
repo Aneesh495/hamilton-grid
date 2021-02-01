@@ -582,6 +582,8 @@ export class HamiltonApp {
           cyclePattern: "block_quad_itai",
         };
         this.stepsPerFrame = 1;
+        this.running = false;
+        setText("btn-play-pause", "Resume");
         break;
       case "certified_64x64":
         this.config = {
@@ -705,6 +707,22 @@ export class HamiltonApp {
         this.showBanner("Invalid grid dimensions: width and height must be integers in [2, 2000].", true);
         return;
       }
+      const selectedPolicy = (document.getElementById("sel-policy") as HTMLSelectElement).value as PolicyKind;
+      if (
+        modeVal !== "infinite_arena" &&
+        topoVal === "bounded_wall" &&
+        wVal % 2 === 1 &&
+        hVal % 2 === 1 &&
+        (selectedPolicy === "certified_shortcut" ||
+          selectedPolicy === "pure_cycle" ||
+          selectedPolicy === "token_avoid_certified")
+      ) {
+        this.showBanner(
+          `Rejected: bounded ${wVal}x${hVal} odd-by-odd grid has bipartite parity imbalance (${Math.ceil((wVal * hVal) / 2)}E vs ${Math.floor((wVal * hVal) / 2)}O) and admits no Hamiltonian cycle. Use Torus Wrap, Blocked Graph (A*), or even dimensions.`,
+          true,
+        );
+        return;
+      }
       let seedBig: bigint;
       try {
         seedBig = BigInt(seedText || "20261213");
@@ -737,6 +755,7 @@ export class HamiltonApp {
       this.pendingInputTimeMs = performance.now();
       this.postWorker({ type: "step", count: 1, dir: this.pendingManualDir ?? undefined });
       this.pendingManualDir = null;
+      this.requestImmediateSnapshot();
     });
     document.getElementById("btn-reset")?.addEventListener("click", () => this.restartSimulation());
     document.getElementById("btn-fit")?.addEventListener("click", () => {
@@ -926,7 +945,28 @@ export class HamiltonApp {
     if (!this.running) {
       this.postWorker({ type: "step", count: 1, dir: d });
       this.pendingManualDir = null;
+      this.requestImmediateSnapshot();
     }
+  }
+
+  private requestImmediateSnapshot(): void {
+    const fullGrid =
+      this.config.mode !== "infinite_arena" &&
+      this.config.width > 0 &&
+      this.config.width <= 1000 &&
+      this.viewMaxX - this.viewMinX > 64;
+    const x0 = Math.floor(this.viewMinX) - 2;
+    const y0 = Math.floor(this.viewMinY) - 2;
+    const vw = Math.min(1000, Math.ceil(this.viewMaxX - this.viewMinX) + 4);
+    const vh = Math.min(1000, Math.ceil(this.viewMaxY - this.viewMinY) + 4);
+    this.postWorker({
+      type: "snapshot_request",
+      x0,
+      y0,
+      vw: Math.max(16, vw),
+      vh: Math.max(16, vh),
+      fullGrid,
+    });
   }
 
   private syncControlsFromConfig(): void {
