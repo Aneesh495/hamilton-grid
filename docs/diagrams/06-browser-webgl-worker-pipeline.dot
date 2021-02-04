@@ -1,0 +1,17 @@
+digraph BrowserWebGLWorkerPipeline {
+  rankdir=LR;
+  node [shape=box, style="rounded,filled", fillcolor="#0f172a", fontcolor="#f1f5f9", color="#2dd4bf", fontname="Helvetica"];
+  edge [color="#94a3b8", fontsize=10];
+
+  input [label="User Input\nWASD / Arrows / D-Pad\nPan / Zoom / Preset"];
+  main [label="Main Thread (ui/app.ts)\nTimestamps pendingInputTimeMs\nMeasures Input-to-Frame Latency"];
+  worker [label="Web Worker (sim/worker.ts)\nRuns HamiltonEngine steps (<=35ms burst)\nBuilds Transferable kinds/heat Uint8Array"];
+  gl [label="WebGL2 Renderer\nUploads R8UI Grid & Heat Textures\nGPU Instanced Shader (LUT palettes)"];
+  c2d [label="Canvas2D Vector Overlays\nRuler Ticks / Cycle Edges / Chevrons\n16x16 Quadtree / Bezier Shortcuts"];
+  hud [label="Telemetry Drawers\nMinimap / TopologyLab / HeatmapLegend\nArenaHUD / FrameBudget / JumpHist"];
+
+  input -> main -> worker;
+  worker -> gl [label="Zero-copy Transferable ArrayBuffer"];
+  worker -> hud;
+  gl -> c2d -> hud;
+}

@@ -1,0 +1,13 @@
+digraph MultiSeedParetoWorkflow {
+  rankdir=LR;
+  node [shape=box, style="rounded,filled", fillcolor="#0f172a", fontcolor="#f1f5f9", color="#38bdf8", fontname="Helvetica"];
+  edge [color="#64748b", fontsize=10];
+
+  sweep [label="ShortcutConfig Sweep\ncutoff_bps x max_jump_pct x headroom"];
+  pareto [label="Pareto Frontier Filter\nMinimize (total_ticks, total_turns)"];
+  seeds [label="Multi-Seed Campaign & Matrix\nMean, StdDev, IQR, 95% CI\nScaling T(N) ~ a * N^b OLS Fit"];
+  merkle [label="Artifact Packaging\ndocs-sync + archive-bundle (.tar)\nSHA-256 Merkle Proofs"];
+  rel [label="GitHub Prerelease v0.9.0-rc.1\nPublic Binaries + Evidence Tar + Open Gate Honesty"];
+
+  sweep -> pareto -> seeds -> merkle -> rel;
+}

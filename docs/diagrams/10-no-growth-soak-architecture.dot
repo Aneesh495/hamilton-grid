@@ -1,0 +1,13 @@
+digraph NoGrowthSoakArchitecture {
+  rankdir=LR;
+  node [shape=box, style="rounded,filled", fillcolor="#111827", fontcolor="#f1f5f9", color="#06b6d4", fontname="Helvetica"];
+  edge [color="#64748b", fontsize=10];
+
+  modes [label="Zero-Growth Continuous Modes\nEndlessNoGrowth (Course)\nTotalTokenAvoid (4-spaced Hazard Tokens)"];
+  exec [label="Long-Run Observer Harness\nDual Clocks: Instant Monotonic + UTC\nFixed Preallocated Buffers (Zero Heap Growth)"];
+  hb [label="Periodic Heartbeat Samples\n(elapsed_secs, rss_bytes, tps, resets, deaths)"];
+  drift [label="Non-Parametric Drift Verifier\nTheil-Sen Median Slope <= 16 KiB/s\nMann-Kendall Z-Score + 0 Resets + 0 Deaths"];
+  gate [label="Gate 3 Status Boundary\nPilot Soak: Verified Locally\nFull 86400s Wall-Clock: Open Prerelease Gate", color="#eab308"];
+
+  modes -> exec -> hb -> drift -> gate;
+}
