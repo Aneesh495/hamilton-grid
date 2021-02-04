@@ -1,0 +1,14 @@
+digraph TwoPhaseFullFill {
+  rankdir=LR;
+  node [shape=box, style="rounded,filled", fillcolor="#0f172a", fontcolor="#f8fafc", color="#0ea5e9", fontname="Helvetica"];
+  edge [color="#64748b", fontsize=10];
+
+  start [label="Initialize 1000x1000 Grid\nlength = 3, aligned on CombHorizontal"];
+  p1 [label="Phase 1: Raw Shortcut Execution\n0% -> 3% occupancy (~30,000 cells)\nRecords DenseSim + AuditWindows\n(~61M genuine raw_ticks)"];
+  flush [label="Phase 1->2 Boundary\nflush_to_contiguous_cycle()\nRestores contiguous arc <= L+2 raw ticks"];
+  p2 [label="Phase 2: Proven O(1) ContiguousBatchRunner\n3% -> 99.95% occupancy (999,500 cells)\nCounts exact batched_ticks mathematically\nMaterializes milestone DenseSim checkpoints"];
+  p3 [label="Phase 3: Dense Tail Replay\n999,500 -> 1,000,000 cells (VictoryFullBoard)\nRaw DenseSim steps + Oracle differential check\nLogs HGDELT01 tail replay for live Web UI"];
+  out [label="Verified 1,000,000-cell Witness\nfull_fill_witness.json + SHA-256 Digest\nraw_ticks + batched_ticks == total_ticks"];
+
+  start -> p1 -> flush -> p2 -> p3 -> out;
+}

@@ -1,0 +1,15 @@
+digraph IndependentVerifierGate {
+  rankdir=TB;
+  node [shape=box, style="rounded,filled", fillcolor="#0f172a", fontcolor="#f8fafc", color="#22c55e", fontname="Helvetica"];
+  edge [color="#64748b", fontsize=10];
+
+  bundle [label="Acceptance Evidence Bundle\nmanifest.sha256.json + Checkpoints + Deltas"];
+  man [label="1. SHA-256 & File Byte Audit\nRecompute hashes of every artifact"];
+  replay [label="2. Independent Replay\nRestore HGCKPT01 (exact FreePool permutation)\nStep DenseSim + OracleSim over HGDELT01"];
+  arith [label="3. Rollup & Accounting Verification\nraw + batched == total_ticks\nExact 16-hex digest comparison"];
+  neg [label="4. 8 Semantic Negative Controls\nCorrupt tick / digest / body / food / free_pool / summary\nRe-sign manifest -> Verifier MUST REJECT", color="#f97316"];
+  pass [label="VerificationResult: passed = true\nZero Unchecked Self-Reported Flags"];
+
+  bundle -> man -> replay -> arith -> pass;
+  bundle -> neg;
+}

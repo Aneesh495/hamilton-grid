@@ -1,0 +1,23 @@
+digraph CyclePatterns {
+  rankdir=TB;
+  node [shape=box, style="rounded,filled", fillcolor="#111827", fontcolor="#e2e8f0", color="#14b8a6", fontname="Helvetica"];
+  edge [color="#64748b", fontsize=10];
+
+  grid [label="Finite Grid (W x H, wrap)"];
+  parity [shape=diamond, label="Bounded Odd x Odd?\n(W%2==1 && H%2==1 && !wrap)"];
+  reject [label="Fail-Closed Rejection\nBipartite |Even - Odd| = 1\nUse Torus Wrap / Blocked A* / Evict Corner", color="#ef4444"];
+
+  comb_h [label="CombHorizontal\nRow-wise Serpentine Spine\nHigh-speed horizontal runs"];
+  comb_v [label="CombVertical\nColumn-wise Serpentine Spine\nBalanced turn count"];
+  spiral [label="ConcentricSpiral\nDouble-ring inward/outward bands\nPerimeter symmetry"];
+  itai [label="BlockQuadItai (even W,H)\n(W/2)x(H/2) Spanning-Tree Doubles\nIdeal 2x2 Plaquette Base"];
+  torus [label="TorusStrip (wrap=true)\nSupports Odd x Odd Grids!\nModular wrap transition edges"];
+
+  grid -> parity;
+  parity -> reject [label="true"];
+  parity -> comb_h [label="even row/col"];
+  parity -> comb_v [label="even row/col"];
+  parity -> spiral [label="even W,H"];
+  parity -> itai [label="even W,H >= 4"];
+  parity -> torus [label="wrap == true"];
+}

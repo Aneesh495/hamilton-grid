@@ -1,0 +1,13 @@
+digraph InfiniteArenaArchitecture {
+  rankdir=LR;
+  node [shape=box, style="rounded,filled", fillcolor="#0f172a", fontcolor="#f8fafc", color="#a855f7", fontname="Helvetica"];
+  edge [color="#94a3b8", fontsize=10];
+
+  pos [label="Unbounded WorldPos (i64, i64)\nSparseBodyRing + BTreeSet"];
+  hash [label="Deterministic 2D Region Hash\n(cx, cy) chunk dim = 64x64"];
+  biomes [label="5 Deterministic Biomes\nOpenPlains | RuinedPillars | CrystalFields\nMazeCorridors | HazardBelts"];
+  lru [label="ArenaChunkCache (LRU Bounded RAM)\nDefault max 64 chunks (~256 KiB)\nHGCHNK01 Binary Persistence"];
+  astar [label="Bounded-Horizon A* Navigator\nGoal: local food or open escape\nBFS Flood-Fill Free Space Check"];
+
+  pos -> hash -> biomes -> lru -> astar -> pos;
+}

@@ -1,0 +1,17 @@
+digraph CertifiedShortcutInvariant {
+  rankdir=LR;
+  node [shape=box, style="rounded,filled", fillcolor="#0f172a", fontcolor="#f1f5f9", color="#38bdf8", fontname="Helvetica"];
+  edge [color="#94a3b8", fontsize=10];
+
+  state [label="Current State\nhead r_h, tail r_t, food r_f\npending_growth g"];
+  inv1 [label="Invariant 1: Monotone Ranks\nrank_rel(tail -> ... -> head) strictly increasing\nin [0, N)"];
+  inv2 [label="Invariant 2: Gap & Headroom\ngap_to_tail = (r_t - r_h) mod N\ndelta <= gap_to_tail - 1 - headroom"];
+  inv3 [label="Invariant 3: Food & Reversal Guard\ndelta <= gap_to_food (if food in free arc)\ncycle.dir_at(next_cell) != dir.opposite()"];
+  cutoff [shape=diamond, label="Occupancy >= pure_cycle_cutoff_bps\nor gap_to_tail <= headroom + 3?"];
+  pure [label="Emit Pure Cycle Edge\ndelta == 1\nGuaranteed safe advance"];
+  jump [label="Emit Certified Shortcut Edge\ndelta in (1, max_allowed_delta]\nZero cycle-order crossing"];
+
+  state -> inv1 -> inv2 -> inv3 -> cutoff;
+  cutoff -> pure [label="Yes"];
+  cutoff -> jump [label="No (Maximize delta + min turns)"];
+}

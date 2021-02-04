@@ -1,0 +1,13 @@
+digraph PlaquetteTurnSurgery {
+  rankdir=LR;
+  node [shape=box, style="rounded,filled", fillcolor="#0f172a", fontcolor="#f8fafc", color="#ec4899", fontname="Helvetica"];
+  edge [color="#94a3b8", fontsize=10];
+
+  scan [label="Scan (W-1) x (H-1) 2x2 Plaquettes\nIdentify co-directional parallel edges\n(u -> v) and (p -> q)"];
+  eval [label="Evaluate Exact Turn Delta\nOnly endpoints {u, v, p, q} turn counts change\nKeep swap iff after_turns < before_turns"];
+  probe [label="Cycle Order Check\nTrace arc between v and p vs q and u\nAvoid splitting into two disjoint subcycles"];
+  flip [label="Swap Attachments + Reverse Internal Arc\nSingle-cycle bijection strictly invariant!"];
+  cert [label="Rebuild PrefixTurns & Verify Certificate\nZero subcycles, 100% 4-adjacent closure"];
+
+  scan -> eval -> probe -> flip -> cert;
+}

@@ -1,0 +1,23 @@
+digraph TopologySolvabilityDecision {
+  rankdir=TB;
+  node [shape=box, style="rounded,filled", fillcolor="#111827", fontcolor="#f1f5f9", color="#38bdf8", fontname="Helvetica"];
+  edge [color="#64748b", fontsize=10];
+
+  in [label="Arbitrary Grid (W, H, wrap, obstacle_mask)"];
+  conn [shape=diamond, label="Connected Components == 1\nand Dead Ends == 0?"];
+  bipartite [shape=diamond, label="wrap == false and\nEven_Count != Odd_Count?"];
+  cut [shape=diamond, label="Tarjan Articulation Vertices > 0\nor Bridges > 0?"];
+  repair [label="Repair / Surgery Options\n2x2 Blocked Spanning Tree | Parity Corner Eviction\nSingle-Cell Bridge Unblock"];
+  unsolvable [label="UnsolvableProven (Cycle)\nCheck Path-Only or Fallback Heuristic", color="#ef4444"];
+  fallback [label="HeuristicSearchOnly\nTail-Safe A* + Flood Fill\nNo False Cycle Guarantee", color="#f59e0b"];
+  certified [label="CertifiedCycle\nFull Cycle Certificate + Digest", color="#10b981"];
+
+  in -> conn;
+  conn -> unsolvable [label="No"];
+  conn -> bipartite [label="Yes"];
+  bipartite -> repair [label="Imbalanced"];
+  bipartite -> cut [label="Balanced / Non-bipartite"];
+  cut -> fallback [label="Articulations Present"];
+  cut -> certified [label="2-Connected & Certified"];
+  repair -> certified [label="After Legal Edit"];
+}

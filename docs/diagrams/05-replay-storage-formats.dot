@@ -1,0 +1,17 @@
+digraph ReplayStorageFormats {
+  rankdir=TB;
+  node [shape=box, style="rounded,filled", fillcolor="#111827", fontcolor="#e2e8f0", color="#f59e0b", fontname="Helvetica"];
+  edge [color="#94a3b8", fontsize=10];
+
+  ckpt [label="HGCKPT01 Binary Checkpoint\nSimConfig + RNG[4] + Zigzag-Delta Varint FreePool\nExact SwapFreePool permutation + CRC32C"];
+  delt [label="HGDELT01 Compressed Trace Segment\n2-bit PackedActions + HGLZ01 Match Compression\nstart_tick, start_digest, end_digest"];
+  dx [label="HGDX01 / HGBITP01 Snapshot Codecs\n3-bit CellKind + 16x16 Uniform Tile Elision\nSparse XOR Cell Patch"];
+  strm [label="HGSTRM01 Indexed Tile Stream\nCompressed HGTILE01 frames + O(log K) Seek Index"];
+  merkle [label="BundleMerkleTree (SHA-256)\nDomain-separated Leaf 0x00 / Node 0x01\nO(log N) Inclusion Proofs"];
+  manifest [label="manifest.sha256.json\nAtomic write-temp-fsync-rename\nImmutable Evidence Binding"];
+
+  ckpt -> manifest;
+  delt -> manifest;
+  dx -> strm -> manifest;
+  manifest -> merkle;
+}

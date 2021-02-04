@@ -1,0 +1,61 @@
+digraph HamiltonGridArchitecture {
+  rankdir=LR;
+  node [shape=box, style="rounded,filled", fillcolor="#0f172a", fontcolor="#f8fafc", color="#38bdf8", fontname="Helvetica"];
+  edge [color="#64748b", fontname="Helvetica", fontsize=10];
+
+  subgraph cluster_rust {
+    label="Pure-Rust Core Workspace (Zero External Crates)";
+    style="rounded,dashed";
+    color="#1e293b";
+    fontcolor="#38bdf8";
+
+    core [label="hg-core\nDenseSim / SparseSim / FenwickSim\nOracleSim / BitGrid / SwapFreePool\nHGBITP01 / HGRLE01 / HashChainedTrail"];
+    cycle [label="hg-cycle\n5 Cycle Patterns / Certificate\nContiguousBatchRunner (O(1))\nCertified Shortcuts / BCC / 2x2 Surgery"];
+    replay [label="hg-replay\nHGCKPT01 / HGDELT01 / HGLZ01\nHGSTRM01 / MerkleAuditTree\nSHA-256 / CRC32C / BundleManifest"];
+    arena [label="hg-arena\nInfiniteArena / ARENA_CHUNK_DIM=64\n5 Hash Biomes / LRU ChunkCache\nBounded A* / Agent Duel"];
+    analysis [label="hg-analysis\nTiny StateGraph BFS / Scaling OLS\nHeatmap Entropy / Topology Catalog\nCycle Spectral / Pareto Sweep"];
+    verify [label="hg-verify\nIndependent Bundle Replayer\n8 Semantic Negative Controls\nTheil-Sen Soak Drift / Fuzz"];
+    bridge [label="hg-web-bridge\nHGTILE01 StreamSession / Scrubber\nOpenMetrics / CommandRouter\nHealth SLO Evaluator"];
+    cli [label="hg-cli (hamilton-grid)\nacceptance / full-fill / bench / soak\nverify / neg-controls / serve\nanalyze / adversarial-suite / merkle-prove"];
+
+    cycle -> core;
+    replay -> core;
+    replay -> cycle;
+    arena -> core;
+    arena -> cycle;
+    arena -> replay;
+    analysis -> core;
+    analysis -> cycle;
+    analysis -> replay;
+    verify -> core;
+    verify -> cycle;
+    verify -> replay;
+    bridge -> core;
+    bridge -> cycle;
+    bridge -> replay;
+    bridge -> arena;
+    cli -> core;
+    cli -> cycle;
+    cli -> replay;
+    cli -> arena;
+    cli -> analysis;
+    cli -> verify;
+    cli -> bridge;
+  }
+
+  subgraph cluster_web {
+    label="Browser WebGL2 + WebWorker Client (Zero External Packages)";
+    style="rounded,dashed";
+    color="#1e293b";
+    fontcolor="#2dd4bf";
+
+    worker [label="sim/worker.ts\nHamiltonEngine / CycleTable\nTsContiguousBatchRunner\n1000x1000 Transferable Arrays"];
+    webgl [label="render/webgl_renderer.ts\n1000x1000 GPU Texture Upload\nHeatmap LUT + Canvas2D Overlays"];
+    ui [label="ui/app.ts\nTopologyLab / HeatmapLegend\nArenaHUD / ScalingExplorer\nTournament / CellInspector"];
+
+    worker -> webgl;
+    webgl -> ui;
+  }
+
+  cli -> worker [label="HTTP REST + RFC 6455 WS\n/api/* & HGTILE01"];
+}
