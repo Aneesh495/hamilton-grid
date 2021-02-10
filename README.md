@@ -1,0 +1,101 @@
+# Hamilton Grid (`SimSpecV1`)
+
+Hamilton Grid is a zero-dependency Rust simulation engine and TypeScript/WebGL2 browser workstation for certified Hamiltonian cycle routing, safe shortcutting, deterministic compressed trajectory auditing, infinite procedural arenas, and differential verification up to `1000 x 1000` (`1,000,000` cells).
+
+## Prerelease Status and Honest Gate Accounting
+
+This release is published as a prerelease (`v0.9.0-rc.1`). Gates 1, 2, 4, and 5 plus the continuous 60-second pilot soak pass completely with independent cryptographic and scalar-oracle replay verification. **Gate 3 (24-hour / 86,400-second continuous real-time wall-clock soak duration) remains open** because a 24-hour real-time run cannot complete inside an interactive build session; full reproduction on a dedicated runner host is available via `make soak-24h`.
+
+| Gate | Scope | Status | Observed Evidence |
+| --- | --- | --- | --- |
+| **Gate 1** | Cycle certificates, tiny exhaustive state walks, PRNG uniformity, triple-engine parity | **Passed** | `cycle_test_report.json` (`60.0 ms`), `0` dead ends on reversal-free monotone manifold |
+| **Gate 2** | `1000 x 1000` full-board fill witness + representative/adversarial workloads | **Passed** | `1,000,000 / 1,000,000` cells (`VictoryFullBoard`, `61,065,315` raw ticks, `242,561,366,879` batched ticks, `3.32 s`, `105,000,000` cumulative raw ticks) |
+| **Gate 3** | Uninterrupted zero-growth soak (`EndlessNoGrowth` + `TotalTokenAvoid`) | **Open (Pilot Verified)** | `60.01 s` monotonic dual-clock pilot soak passed (`0` deaths, `0` resets); `86,400 s` full duration pending `make soak-24h` |
+| **Gate 4** | Independent `DenseSim` + `OracleSim` verification & 8 re-signed negative controls | **Passed** | `39` manifest files (`root=bd52ee5...`), `66,004` oracle-replayed ticks, `8/8` tampered bundles rejected |
+| **Gate 5** | Live Chrome WebGL2 / WebWorker Playwright E2E suite | **Passed** | `0` console/page/HTTP errors across `1000x1000`, manual WASD/Step, Topology Lab, Heatmap, InfiniteArena |
+
+See full machine-synced numbers in [docs/results.md](docs/results.md) and [STATUS.md](STATUS.md).
+
+## Visual Showcase
+
+### 1000 x 1000 Showcase & Live Telemetry (WebGL2 + Canvas2D Overlays)
+![1000x1000 WebGL2 Showcase](docs/captures/01_1000x1000_showcase.png)
+
+### Zoomed Coordinate Inspector & Infinite Non-Finite Arena (`64 x 64` Biomes)
+![Zoomed Inspector](docs/captures/02_zoomed_inspector.png)
+![Infinite Arena & Panels](docs/captures/04_infinite_arena_and_panels.png)
+
+### Responsive Mobile Layout & Fail-Closed Parity Rejection
+![Responsive Mobile View](docs/captures/05_responsive_mobile.png)
+
+## System Architecture
+
+![Hamilton Grid Architecture](docs/diagrams/rendered/01-system-architecture.png)
+
+Hamilton Grid strictly separates concerns across eight pure-Rust `std` crates and a zero-dependency browser workspace:
+
+- **`crates/hg-core`**: Bit-exact `SimSpecV1` rules, `DenseSim` (preallocated `SwapFreePool` + `DenseBodyRing` + `CellKind`), `SparseSim`, `FenwickSim`, independent scalar reference `OracleSim`, word-aligned `BitGrid` set ops, `HGBITP01` 3-bit tiles, `HGRLE01` action codec, online Welford trajectory moments, and sequential hash-chained audit logs.
+- **`crates/hg-cycle`**: Five Hamiltonian cycle generators (`CombHorizontal`, `CombVertical`, `ConcentricSpiral`, `BlockQuadItai`, `TorusStrip`), `CycleTable` certificates, exhaustive tiny-space reachability checks, `choose_certified_shortcut_dir` (monotone rank + headroom + reversal-free guard), $O(1)$ `ContiguousBatchRunner`, `2x2` blocked cycles, Tarjan biconnected bridge detector, parity corner eviction repair, and `2x2` plaquette turn surgery.
+- **`crates/hg-replay`**: FIPS 180-4 SHA-256, CRC32C, `HGLZ01` lossless compression, `HGCKPT01` checkpoints (zigzag-delta varint `SwapFreePool` permutation), `HGDELT01` action traces, `HGSTRM01` seekable stream recordings, `HGAIDX01` window DB, domain-separated SHA-256 Merkle audit trees, and deterministic TAR archival.
+- **`crates/hg-arena`**: Unbounded `(i64, i64)` `InfiniteArena` partitioned into `64 x 64` chunks across 5 deterministic region-hash biomes (`OpenPlains`, `RuinedPillars`, `CrystalFields`, `MazeCorridors`, `HazardBelts`) backed by a RAM-bounded LRU `HGCHNK01` cache, bounded-horizon A*, and 2-agent competitive Voronoi duel.
+- **`crates/hg-analysis`**: Exhaustive tiny state-graph BFS analyzer, spatial heatmap Shannon entropy & Gini profiler, log-log OLS $T(N)$ scaling-law regression, topology solvability catalog, spectral corridor & Pareto shortcut sweeps, PRNG autocorrelation/Wald-Wolfowitz tests, and turn-saving comparisons.
+- **`crates/hg-verify`**: Independent bundle verifier replaying checkpoints/deltas through both `DenseSim` and `OracleSim`, 8 re-signed semantic negative controls, non-parametric Theil-Sen / Mann-Kendall soak drift monitor, and deterministic edge fuzz harness.
+- **`crates/hg-web-bridge`** & **`crates/hg-cli`**: `HGTILE01` streaming sessions, OpenMetrics `/metrics`, typed bridge command router, health SLO checks, pure-Rust HTTP/1.1 + RFC 6455 WebSocket server, and unified `hamilton-grid` binary.
+- **`web/`**: Off-thread ES-module Web Worker paired with `R8UI` integer texture WebGL2 shaders, Canvas2D vector overlays, cursor cell probe, Topology Lab, Heatmap Legend, InfiniteArena HUD, $T(N)$ Scaling Explorer, and Tournament / Turn Surgery controls.
+
+## Quick Start
+
+```bash
+# Check toolchain (rustc, cargo, tsc, node, python3, graphviz dot)
+make doctor
+
+# Build optimized native Rust binary + WebGL2/TypeScript browser bundle
+make build
+
+# Run full workspace unit & verification test suite
+make test
+
+# Launch interactive browser UI + live Rust REST/WebSocket bridge on http://127.0.0.1:8787
+make demo
+```
+
+### Verification and Benchmark Commands
+
+```bash
+# Cycle proofs + tiny exhaustive state walks
+make cycle-test
+
+# 1000 x 1000 full-fill showcase witness (separating raw ticks vs proven batched ticks)
+make full-fill
+
+# Throughput & occupancy-bucket benchmarks
+make bench
+
+# Complete acceptance bundle (60s pilot soak) + independent verifier + 8 negative controls
+./target/release/hamilton-grid acceptance --out-dir evidence/acceptance_bundle --soak-secs 60
+./target/release/hamilton-grid verify --bundle evidence/acceptance_bundle --out evidence/verification_report.json
+./target/release/hamilton-grid neg-controls --bundle evidence/acceptance_bundle --out evidence/neg_controls_report.json
+
+# Dedicated 24-hour no-growth Gate 3 soak on continuous runner host
+make soak-24h
+```
+
+## Key Technical Decisions, Tradeoffs, and Limitations
+
+- **Zero External Dependencies**: All cryptography, compression, JSON parsing, TAR bundling, and WebGL/Worker UI are implemented in pure `std` Rust and TypeScript (`docs/adr/0001`). This guarantees offline reproducibility and minimal attack surface, at the cost of bespoke serialization modules owned inside the repo.
+- **Honest Raw vs Batched Accounting**: Large-grid fills past initial growth transition from cell-by-cell shortcutting (`raw_ticks`) through `flush_to_contiguous_cycle` into mathematically proven pure-cycle skipping (`ContiguousBatchRunner`, tracked strictly as `batched_ticks`) before executing the dense `999,500 -> 1,000,000` tail cleanly step-by-step (`docs/adr/0005`). Raw and batched counts are never conflated.
+- **Topology Limitations and Fail-Closed Integrity**: Bounded odd-by-odd rectangular grids have bipartite checkerboard imbalance (`|Even - Odd| = 1`) and admit no closed Hamiltonian cycle. Rather than falling back silently, both Rust and browser analyzers reject cycle-certified modes with explicit parity diagnostics, offering either `TorusWrap`, `TailSafeAStar`, or minimal corner parity eviction (`hamilton-grid repair-parity`, `docs/adr/0012`).
+- **Software WebGL Frame Rates**: Under headless CPU software rasterization (`SwiftShader`), rendering dense `1000 x 1000` viewports runs around ~2-13 FPS while native headless throughput reaches `35.7M` low-mid and `8.6M` high-occupancy raw ticks/sec. Explicit immediate snapshots on manual step/WASD actions avoid polling latency spikes.
+
+## Documentation Map
+
+- Architecture & Dataflow: [docs/architecture.md](docs/architecture.md)
+- Formal Rules & `SimSpecV1`: [docs/domain-spec.md](docs/domain-spec.md)
+- Formats, Commands & REST Registry: [docs/registry.md](docs/registry.md)
+- Preregistered Verification Plan: [docs/experiment-plan.md](docs/experiment-plan.md)
+- Operational Runbook & Recovery: [docs/runbook.md](docs/runbook.md)
+- Clean Checkout Reproduction: [docs/reproduction.md](docs/reproduction.md)
+- Verified Acceptance Metrics: [docs/results.md](docs/results.md)
+- Architecture Decision Records (12 ADRs): [docs/adr/README.md](docs/adr/README.md)
+- Source-Linked Walkthroughs: [docs/walkthroughs/](docs/walkthroughs/)
+- Rendered Architecture & Proof Diagrams: [docs/diagrams/](docs/diagrams/)
