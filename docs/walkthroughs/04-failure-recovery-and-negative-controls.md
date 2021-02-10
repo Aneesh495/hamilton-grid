@@ -18,11 +18,11 @@ This walkthrough covers real failure bugs caught and fixed during development as
 
 ## Case 4: Eight Re-Signed Semantic Negative Controls
 When running `hamilton-grid neg-controls`, `crates/hg-verify/src/neg_controls.rs` clones a valid bundle into scratch storage, mutates one semantic invariant per case, **recomputes valid `manifest.sha256.json` hashes**, and asserts that `verify_bundle` rejects every tampered bundle:
-1. Mutated action byte inside `HGDELT01` -> rejected with `ReplayDigestMismatch` / `OracleDivergence`.
-2. Single-nibble flip in `end_digest_hex` -> rejected with `ReplayDigestMismatch`.
-3. Corrupted window `end_tick` step count -> rejected with `RollupAccountingMismatch`.
-4. Altered `food` cell in checkpoint (`HGCKPT01`) -> rejected on oracle replay.
-5. Swapped two elements in `free_pool_cells` inside `HGCKPT01` -> rejected when food spawns diverge.
-6. Tampered `final_length` inside witness JSON -> rejected with `FinalBoardInvalid`.
-7. Inconsistent `raw_ticks + batched_ticks != total_ticks` -> rejected with `RollupAccountingMismatch`.
-8. Falsified `all_workloads_passed: true` alongside failed workload entry -> rejected with `ClaimMismatch`.
+1. `neg_01_altered_food_placement`: Alter initial food coordinate in checkpoint (`HGCKPT01`) and recompute valid hashes/manifest -> rejected with `FoodRngMismatch`.
+2. `neg_02_replay_splice`: Mutate an action inside compressed `HGDELT01` stream and recompute CRC32C + manifest -> rejected with `ReplayDigestMismatch`.
+3. `neg_03_fake_progress_inflation`: Inflate simulated tick counts in `full_fill_witness.json` and recompute manifest -> rejected with `RollupAccountingMismatch`.
+4. `neg_04_omitted_failure_rollup`: Flip a workload record to failed while omitting it from rollup summary and recomputing manifest -> rejected with `OmittedFailureInRollup`.
+5. `neg_05_topology_spec_mismatch`: Change declared topology in `bundle_summary.json` relative to verified witness and recompute manifest -> rejected with `TopologySpecMismatch`.
+6. `neg_06_missing_required_artifact`: Delete `final_checkpoint.hgckpt` and regenerate manifest without it -> rejected with `MissingRequiredArtifact`.
+7. `neg_07_corrupted_checkpoint_crc`: Bit-flip `final_checkpoint.hgckpt` payload while preserving valid SHA-256 manifest -> rejected with `CorruptedCheckpoint`.
+8. `neg_08_final_occupancy_shortfall`: Truncate final body by 1 cell across checkpoint and witness while preserving valid CRC and manifest -> rejected with `FinalOccupancyMismatch`.
