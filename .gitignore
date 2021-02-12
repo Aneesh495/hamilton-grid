@@ -1,8 +1,8 @@
 /target/
 web/dist/
 web/node_modules/
-evidence/runs/
-evidence/staging/
+evidence/*
+!evidence/golden_vectors.json
 *.log
 *.tmp
 .DS_Store
