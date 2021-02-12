@@ -3,10 +3,20 @@
 version = 4
 
 [[package]]
+name = "hg-analysis"
+version = "0.9.0"
+dependencies = [
+ "hg-core",
+ "hg-cycle",
+ "hg-replay",
+]
+
+[[package]]
 name = "hg-arena"
 version = "0.9.0"
 dependencies = [
  "hg-core",
+ "hg-cycle",
  "hg-replay",
 ]
 
@@ -14,6 +24,7 @@ dependencies = [
 name = "hg-cli"
 version = "0.9.0"
 dependencies = [
+ "hg-analysis",
  "hg-arena",
  "hg-core",
  "hg-cycle",
