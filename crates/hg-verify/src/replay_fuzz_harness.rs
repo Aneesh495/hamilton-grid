@@ -110,9 +110,17 @@ pub fn run_deterministic_fuzz_harness(seed: u64) -> FuzzHarnessSummary {
                     if was_reverse && out.dir != req {
                         reversals_rejected_cleanly += 1;
                     }
-                    let nh_idx = GridPos::new(out.next_head.x as u32, out.next_head.y as u32).to_index(w);
-                    if Some(nh_idx) == old_tail && !out.ate_food && out.terminal.is_none() {
-                        tail_chases_verified += 1;
+                    if !out.ate_food
+                        && out.terminal.is_none()
+                        && out.next_head.x >= 0
+                        && out.next_head.y >= 0
+                    {
+                        let nh_idx =
+                            GridPos::new(out.next_head.x as u32, out.next_head.y as u32)
+                                .to_index(w);
+                        if Some(nh_idx) == old_tail {
+                            tail_chases_verified += 1;
+                        }
                     }
                 }
                 Err(e) => {
