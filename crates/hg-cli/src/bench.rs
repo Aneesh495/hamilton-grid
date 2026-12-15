@@ -14,8 +14,8 @@ use hg_verify::OccupancyBucketMetrics;
 use std::path::Path;
 use std::time::Instant;
 
-pub fn run_bench(repo_root: &Path, out_path: &Path, seed: u64) -> Result<JsonValue, String> {
-    let hw = HardwareProfile::detect(repo_root);
+pub fn run_bench(out_path: &Path, seed: u64) -> Result<JsonValue, String> {
+    let hw = HardwareProfile::detect();
     let cycle = CycleTable::build(1000, 1000, false, CyclePattern::CombHorizontal)
         .map_err(|e| format!("{}", e))?;
     let sc_cfg = ShortcutConfig::default();

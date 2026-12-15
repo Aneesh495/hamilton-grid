@@ -15,9 +15,9 @@ use hg_verify::run_cross_engine_parity_audit;
 use std::path::Path;
 use std::time::Instant;
 
-pub fn run_campaign(repo_root: &Path, out_path: &Path, seeds: usize) -> Result<JsonValue, String> {
+pub fn run_campaign(out_path: &Path, seeds: usize) -> Result<JsonValue, String> {
     let t0 = Instant::now();
-    let hw = HardwareProfile::detect(repo_root);
+    let hw = HardwareProfile::detect();
     let workers = (hw.logical_cores as usize).max(2).min(8);
 
     // 1. Multi-seed 24x24 certified shortcut full-fill sweep

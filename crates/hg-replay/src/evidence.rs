@@ -50,7 +50,7 @@ pub struct HardwareProfile {
 }
 
 impl HardwareProfile {
-    pub fn detect(repo_root: &Path) -> Self {
+    pub fn detect() -> Self {
         let os = std::env::consts::OS.to_string();
         let arch = std::env::consts::ARCH.to_string();
         let cpu_brand = run_cmd_trim("sysctl", &["-n", "machdep.cpu.brand_string"])
@@ -64,14 +64,11 @@ impl HardwareProfile {
             .unwrap_or(0);
         let rustc_version = run_cmd_trim("rustc", &["--version"])
             .unwrap_or_else(|| "unknown".to_string());
-        let git_commit_sha = Command::new("git")
-            .args(["rev-parse", "HEAD"])
-            .current_dir(repo_root)
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-            .unwrap_or_else(|| "uncommitted".to_string());
+        // Runtime working directories do not identify the source of this binary.
+        let git_commit_sha = option_env!("HG_BUILD_REVISION")
+            .filter(|sha| sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
+            .unwrap_or("unknown")
+            .to_string();
 
         Self {
             os,

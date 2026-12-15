@@ -3,11 +3,10 @@
 use hg_core::{DenseSim, SimConfig};
 use hg_cycle::{CyclePattern, CycleTable};
 use hg_replay::{json_obj, HardwareProfile, JsonValue};
-use std::path::Path;
 use std::process::Command;
 
-pub fn run_doctor(repo_root: &Path) -> Result<(), String> {
-    let hw = HardwareProfile::detect(repo_root);
+pub fn run_doctor() -> Result<(), String> {
+    let hw = HardwareProfile::detect();
     // Measure exact memory footprint of a real 1000x1000 dense simulation + cycle table
     let cfg = SimConfig::standard_board(1000, 1000, 20261213);
     let sim = DenseSim::new(cfg).map_err(|e| format!("{}", e))?;

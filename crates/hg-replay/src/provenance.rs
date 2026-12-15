@@ -22,7 +22,7 @@ pub struct ProvenanceRecord {
 
 impl ProvenanceRecord {
     pub fn capture(exe_path: Option<&Path>) -> Self {
-        let hw = HardwareProfile::detect(Path::new("."));
+        let hw = HardwareProfile::detect();
         let unix_timestamp_secs = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
