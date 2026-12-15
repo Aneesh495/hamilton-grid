@@ -41,7 +41,6 @@ pub struct FullFillResult {
 }
 
 pub fn run_full_fill_and_workloads(
-    repo_root: &Path,
     width: u32,
     height: u32,
     seed: u64,
@@ -50,7 +49,7 @@ pub fn run_full_fill_and_workloads(
 ) -> Result<(FullFillResult, Vec<JsonValue>), String> {
     std::fs::create_dir_all(out_dir)
         .map_err(|e| format!("cannot create {}: {}", out_dir.display(), e))?;
-    let hw = HardwareProfile::detect(repo_root);
+    let hw = HardwareProfile::detect();
 
     let ff = execute_full_fill_witness(width, height, seed, pattern, out_dir)?;
 

@@ -29,10 +29,13 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.toml') }}
 
       - name: Build release binary
-        run: cargo build --workspace --release
+        run: HG_BUILD_REVISION="$(git rev-parse HEAD)" cargo build --workspace --release
 
       - name: Run full workspace unit & verification test suite
-        run: cargo test --workspace --release
+        run: HG_BUILD_REVISION="$(git rev-parse HEAD)" cargo test --workspace --release
+
+      - name: Verify binary provenance outside the source checkout
+        run: python3 scripts/check_binary_revision.py ./target/release/hamilton-grid "$(git rev-parse HEAD)"
 
       - name: Run deterministic cycle certification & adversarial stress harnesses
         run: |

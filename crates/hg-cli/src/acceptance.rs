@@ -20,14 +20,13 @@ use std::path::Path;
 use std::time::Instant;
 
 pub fn run_acceptance(
-    repo_root: &Path,
     out_dir: &Path,
     soak_secs: u64,
 ) -> Result<(), String> {
     let t0 = Instant::now();
     std::fs::create_dir_all(out_dir)
         .map_err(|e| format!("cannot create {}: {}", out_dir.display(), e))?;
-    let hw = HardwareProfile::detect(repo_root);
+    let hw = HardwareProfile::detect();
     write_atomic_bytes(
         &out_dir.join("hardware_profile.json"),
         hw.to_json().to_pretty_string().as_bytes(),
@@ -39,7 +38,6 @@ pub fn run_acceptance(
 
     // Gate 2: 1000x1000 full-fill witness + workloads + >= 100M ticks
     let (ff, workload_rows) = run_full_fill_and_workloads(
-        repo_root,
         1000,
         1000,
         20261213,
@@ -61,7 +59,7 @@ pub fn run_acceptance(
         .unwrap_or(false);
 
     // Gate 4 (bench): throughput + occupancy buckets + batched equivalence
-    let bench_rep = run_bench(repo_root, &out_dir.join("bench_report.json"), 20261213)?;
+    let bench_rep = run_bench(&out_dir.join("bench_report.json"), 20261213)?;
     let _ = run_profile_charts(&bench_rep, &out_dir.join("charts"), 20261213)?;
     let _ = run_export_cycle_diagram(
         16,

@@ -45,7 +45,7 @@ fn main() -> ExitCode {
             print_help();
             Ok(())
         }
-        Command::Doctor => doctor::run_doctor(&repo_root),
+        Command::Doctor => doctor::run_doctor(),
         Command::CycleTest { out } => cycle_test::run_cycle_test(Path::new(&out)).map(|_| ()),
         Command::FullFill {
             width,
@@ -62,7 +62,6 @@ fn main() -> ExitCode {
                 }
             };
             full_fill::run_full_fill_and_workloads(
-                &repo_root,
                 width,
                 height,
                 seed,
@@ -71,14 +70,14 @@ fn main() -> ExitCode {
             )
             .map(|_| ())
         }
-        Command::Bench { out, seed } => bench::run_bench(&repo_root, Path::new(&out), seed).map(|_| ()),
+        Command::Bench { out, seed } => bench::run_bench(Path::new(&out), seed).map(|_| ()),
         Command::Soak {
             duration_secs,
             out_dir,
             seed,
         } => soak::run_soak(duration_secs, seed, Path::new(&out_dir)).map(|_| ()),
         Command::Acceptance { out_dir, soak_secs } => {
-            acceptance::run_acceptance(&repo_root, Path::new(&out_dir), soak_secs)
+            acceptance::run_acceptance(Path::new(&out_dir), soak_secs)
         }
         Command::Verify { bundle, out } => {
             let rep = verify_bundle(Path::new(&bundle));
@@ -139,7 +138,7 @@ fn main() -> ExitCode {
         Command::GoldenVectors { out } => golden::export_golden_vectors(Path::new(&out)),
         Command::Inspect { path } => inspect_cmd::run_inspect(Path::new(&path)),
         Command::Campaign { out, seeds } => {
-            campaign::run_campaign(&repo_root, Path::new(&out), seeds).map(|_| ())
+            campaign::run_campaign(Path::new(&out), seeds).map(|_| ())
         }
         Command::DocsSync { bundle } => {
             docs_sync::sync_docs_from_evidence(&repo_root, Path::new(&bundle))
