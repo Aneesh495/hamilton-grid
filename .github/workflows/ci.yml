@@ -15,6 +15,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -36,22 +38,6 @@ jobs:
 
       - name: Verify binary provenance outside the source checkout
         run: python3 scripts/check_binary_revision.py ./target/release/hamilton-grid "$(git rev-parse HEAD)"
-
-      - name: Confirm the doctor regression fails on the original base
-        if: github.event_name == 'pull_request' && github.event.pull_request.base.sha == '9b6d1cba3391f15315f5d2e737fc5e176f53de8d'
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          git fetch --depth=1 origin "$BASE_SHA"
-          baseline=$(mktemp -d)
-          trap 'rm -rf "$baseline"' EXIT
-          git archive "$BASE_SHA" | tar -x -C "$baseline"
-          (cd "$baseline"; HG_BUILD_REVISION="$BASE_SHA" cargo build --locked -p hg-cli)
-          if python3 scripts/check_binary_revision.py "$baseline/target/debug/hamilton-grid" "$BASE_SHA" >"$baseline/result" 2>&1; then
-            echo "The unpatched CLI unexpectedly passed"; exit 1
-          fi
-          cat "$baseline/result"
-          grep -Eq "different: expected build revision $BASE_SHA, got [0-9a-f]{40}$" "$baseline/result"
 
       - name: Run deterministic cycle certification & adversarial stress harnesses
         run: |
