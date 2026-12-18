@@ -47,7 +47,7 @@ jobs:
           ./target/release/hamilton-grid cycle-test --out dist_pkg/cycle_test_${{ matrix.target_label }}.json
           ./target/release/hamilton-grid adversarial-suite --out dist_pkg/adversarial_${{ matrix.target_label }}.json
           ./target/release/hamilton-grid golden-vectors --out dist_pkg/golden_vectors_${{ matrix.target_label }}.json
-          (cd dist_pkg && shasum -a 256 * > SHA256SUMS-${{ matrix.target_label }}.txt || cd dist_pkg && sha256sum * > SHA256SUMS-${{ matrix.target_label }}.txt)
+          (cd dist_pkg && shasum -a 256 hamilton-grid-${{ matrix.target_label }} hamilton-grid-web-${{ matrix.target_label }}.tar.gz cycle_test_${{ matrix.target_label }}.json adversarial_${{ matrix.target_label }}.json golden_vectors_${{ matrix.target_label }}.json > SHA256SUMS-${{ matrix.target_label }}.txt && shasum -a 256 -c SHA256SUMS-${{ matrix.target_label }}.txt)
 
       - name: Upload release assets to GitHub tag
         uses: softprops/action-gh-release@v2
