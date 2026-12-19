@@ -190,7 +190,7 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
                 .get("host")
                 .cloned()
                 .unwrap_or_else(|| "127.0.0.1".to_string()),
-            port: parse_u32(&kv, "port", 8787)? as u16,
+            port: parse_port(&kv)?,
             web_dir: kv
                 .get("web-dir")
                 .cloned()
@@ -308,6 +308,11 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
     }
 }
 
+fn parse_port(kv: &BTreeMap<String, String>) -> Result<u16, String> {
+    let port = parse_u32(kv, "port", 8787)?;
+    u16::try_from(port).map_err(|_| format!("invalid --port {port}: port must be between 0 and 65535"))
+}
+
 fn parse_u32(kv: &BTreeMap<String, String>, key: &str, default: u32) -> Result<u32, String> {
     match kv.get(key) {
         Some(v) => v
@@ -356,4 +361,36 @@ Usage:
         env!("CARGO_PKG_VERSION"),
         hg_core::SIM_SPEC_TAG
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<Command, String> {
+        let owned: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        parse_args(&owned)
+    }
+
+    #[test]
+    fn serve_rejects_ports_above_65535_instead_of_wrapping() {
+        for bad in ["65536", "70000", "4294967295"] {
+            let err = parse(&["hamilton-grid", "serve", "--port", bad]).unwrap_err();
+            assert!(err.contains("port must be between 0 and 65535"), "{bad}: {err}");
+        }
+    }
+
+    #[test]
+    fn serve_keeps_valid_ports() {
+        for (text, want) in [("0", 0u16), ("8787", 8787), ("65535", 65535)] {
+            match parse(&["hamilton-grid", "serve", "--port", text]).unwrap() {
+                Command::Serve { port, .. } => assert_eq!(port, want),
+                other => panic!("unexpected command {other:?}"),
+            }
+        }
+        match parse(&["hamilton-grid", "serve"]).unwrap() {
+            Command::Serve { port, .. } => assert_eq!(port, 8787),
+            other => panic!("unexpected command {other:?}"),
+        }
+    }
 }
