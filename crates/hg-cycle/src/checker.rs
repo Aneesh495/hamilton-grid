@@ -27,6 +27,25 @@ pub struct CycleCertificate {
 /// 5. `next_dir` matches `dir_between_indices`.
 pub fn verify_cycle_certificate(table: &CycleTable) -> CycleCertificate {
     let n = (table.width as usize) * (table.height as usize);
+    // Match the domain of CycleTable::build: an empty/degenerate board
+    // is not an admissible Hamiltonian cycle, even if every array is empty.
+    if table.width < 2 || table.height < 2 {
+        return CycleCertificate {
+            width: table.width,
+            height: table.height,
+            wrap: table.wrap,
+            pattern: table.pattern,
+            total_cells: n,
+            is_bijective: false,
+            is_adjacent: false,
+            closure_adjacent: false,
+            rank_consistent: false,
+            dir_table_consistent: false,
+            cycle_digest_u64: 0,
+            valid: false,
+            errors: vec!["cycle grid dimensions must both be at least two".to_string()],
+        };
+    }
     let mut errors = Vec::new();
     let mut seen = vec![false; n];
     let mut is_bijective = table.cycle.len() == n;
@@ -381,5 +400,30 @@ pub fn exhaustive_tiny_state_walk(
         full_board_no_spawn_verified,
         passed: collisions_observed == 0 && victories_reached > 0,
         failure_reason: None,
+    }
+}
+
+
+#[cfg(test)]
+mod certificate_dimension_tests {
+    use super::*;
+
+    #[test]
+    fn empty_grid_is_not_a_hamiltonian_cycle_certificate() {
+        for (width, height) in [(0, 0), (0, 2), (2, 0)] {
+            let table = CycleTable {
+                width,
+                height,
+                wrap: false,
+                pattern: CyclePattern::CombHorizontal,
+                cycle: vec![],
+                rank: vec![],
+                next_dir: vec![],
+                prefix_turns: vec![],
+            };
+            assert!(!verify_cycle_certificate(&table).valid);
+        }
+        let square = CycleTable::build(2, 2, false, CyclePattern::CombHorizontal).unwrap();
+        assert!(verify_cycle_certificate(&square).valid);
     }
 }
