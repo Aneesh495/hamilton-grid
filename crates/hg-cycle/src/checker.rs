@@ -383,3 +383,28 @@ pub fn exhaustive_tiny_state_walk(
         failure_reason: None,
     }
 }
+
+
+#[cfg(test)]
+mod certificate_dimension_tests {
+    use super::*;
+
+    #[test]
+    fn empty_grid_is_not_a_hamiltonian_cycle_certificate() {
+        for (width, height) in [(0, 0), (0, 2), (2, 0)] {
+            let table = CycleTable {
+                width,
+                height,
+                wrap: false,
+                pattern: CyclePattern::CombHorizontal,
+                cycle: vec![],
+                rank: vec![],
+                next_dir: vec![],
+                prefix_turns: vec![],
+            };
+            assert!(!verify_cycle_certificate(&table).valid);
+        }
+        let square = CycleTable::build(2, 2, false, CyclePattern::CombHorizontal).unwrap();
+        assert!(verify_cycle_certificate(&square).valid);
+    }
+}
