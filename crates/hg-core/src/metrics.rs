@@ -9,6 +9,8 @@ pub struct RunTelemetryTracker {
     pub min_food_path: u64,
     pub max_food_path: u64,
     pub total_food_path: u64,
+    /// Count of all completed food paths, independent of the retained sample cap.
+    pub food_events: u64,
     pub decile_ticks: [u64; 10],
     pub max_ram_budget_bytes: usize,
     pub peak_ram_bytes: usize,
@@ -22,6 +24,7 @@ impl RunTelemetryTracker {
             min_food_path: u64::MAX,
             max_food_path: 0,
             total_food_path: 0,
+            food_events: 0,
             decile_ticks: [0; 10],
             max_ram_budget_bytes,
             peak_ram_bytes: 0,
@@ -61,16 +64,17 @@ impl RunTelemetryTracker {
             self.min_food_path = self.min_food_path.min(p);
             self.max_food_path = self.max_food_path.max(p);
             self.total_food_path += p;
+            self.food_events += 1;
             self.ticks_since_last_food = 0;
         }
         Ok(())
     }
 
     pub fn mean_food_path(&self) -> f64 {
-        if self.food_path_lengths.is_empty() {
+        if self.food_events == 0 {
             0.0
         } else {
-            (self.total_food_path as f64) / (self.food_path_lengths.len() as f64)
+            (self.total_food_path as f64) / (self.food_events as f64)
         }
     }
 }
@@ -98,6 +102,7 @@ mod tests {
         tracker.observe_step(&event, 1, 10, 0).unwrap();
         assert_eq!(tracker.food_path_lengths.len(), 100_000);
         assert_eq!(tracker.total_food_path, 300_002);
+        assert_eq!(tracker.food_events, 100_001);
         assert_eq!(tracker.mean_food_path(), 300_002.0 / 100_001.0);
     }
 }
