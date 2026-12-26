@@ -33,7 +33,7 @@ impl CompactBoardState {
     }
 
     pub fn head(&self) -> Option<u32> {
-        self.body.first().copied()
+        self.body.last().copied()
     }
 }
 
@@ -277,4 +277,18 @@ pub fn audit_tiny_board_suite() -> Result<Vec<StateGraphMetrics>, String> {
         reports.push(rep);
     }
     Ok(reports)
+}
+
+#[cfg(test)]
+mod compact_state_tests {
+    use super::*;
+    #[test]
+    fn compact_head_matches_tail_to_head_representation() {
+        let state = CompactBoardState { body: vec![2, 6, 10, 11], food: None, dir: 1 };
+        assert_eq!(state.head(), Some(11));
+        let empty = CompactBoardState { body: vec![], food: None, dir: 1 };
+        assert_eq!(empty.head(), None);
+        let singleton = CompactBoardState { body: vec![7], food: None, dir: 1 };
+        assert_eq!(singleton.head(), Some(7));
+    }
 }
