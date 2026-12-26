@@ -64,6 +64,14 @@ impl WelfordMoments {
     /// residual mean into the first coordinate system before computing the
     /// central-moment correction. Returns None on count or numeric overflow.
     pub fn merged(&self, other: &Self) -> Option<Self> {
+        // An empty summary is an identity, not an exemption from the
+        // finite numeric contract of a nonempty input.
+        let valid = |m: &Self| m.n == 0 ||
+            [m.origin, m.mean, m.mean(), m.m2, m.m3, m.m4, m.min, m.max]
+                .iter().all(|v| v.is_finite());
+        if !valid(self) || !valid(other) {
+            return None;
+        }
         if self.n == 0 {
             return Some(other.clone());
         }
@@ -268,6 +276,26 @@ mod merged_moment_tests {
                 assert_eq!(result.merged(&WelfordMoments::new()).unwrap().count(), 8);
             }
         }
+    }
+
+    #[test]
+    fn merge_rejects_invalid_nonempty_summary_even_with_empty_identity() {
+        let empty = WelfordMoments::new();
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut invalid = WelfordMoments::new();
+            invalid.push(value);
+            assert!(empty.merged(&invalid).is_none());
+            assert!(invalid.merged(&empty).is_none());
+        }
+        let mut overflow = WelfordMoments::new();
+        overflow.push(f64::MAX);
+        overflow.push(-f64::MAX);
+        assert!(empty.merged(&overflow).is_none());
+        assert!(overflow.merged(&empty).is_none());
+        let mut valid = WelfordMoments::new();
+        valid.push(3.0);
+        assert_eq!(empty.merged(&valid).unwrap().mean(), 3.0);
+        assert_eq!(valid.merged(&empty).unwrap().mean(), 3.0);
     }
 
     #[test]
