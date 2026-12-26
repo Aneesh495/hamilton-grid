@@ -6,6 +6,7 @@ use crate::engine::StepOutcome;
 #[derive(Debug, Clone)]
 pub struct WelfordMoments {
     n: u64,
+    origin: f64,
     mean: f64,
     m2: f64,
     m3: f64,
@@ -18,6 +19,7 @@ impl WelfordMoments {
     pub fn new() -> Self {
         Self {
             n: 0,
+            origin: 0.0,
             mean: 0.0,
             m2: 0.0,
             m3: 0.0,
@@ -35,10 +37,16 @@ impl WelfordMoments {
         if x > self.max {
             self.max = x;
         }
+        // Keep the running mean in coordinates relative to the first observation.
+        // Rounding an absolute mean near a large offset can erase small increments.
+        if self.n == 0 {
+            self.origin = x;
+        }
+        let shifted = x - self.origin;
         let n1 = self.n as f64;
         self.n += 1;
         let nf = self.n as f64;
-        let delta = x - self.mean;
+        let delta = shifted - self.mean;
         let delta_n = delta / nf;
         let delta_n2 = delta_n * delta_n;
         let term1 = delta * delta_n * n1;
@@ -58,7 +66,7 @@ impl WelfordMoments {
         if self.n == 0 {
             0.0
         } else {
-            self.mean
+            self.origin + self.mean
         }
     }
 
@@ -152,5 +160,31 @@ impl TrajectoryStatsTracker {
 impl Default for TrajectoryStatsTracker {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod offset_moment_tests {
+    use super::WelfordMoments;
+
+    #[test]
+    fn large_translation_preserves_centered_trajectory_moments() {
+        for offset in [0.0, 2_f64.powi(40), 2_f64.powi(51)] {
+            let mut a = WelfordMoments::new();
+            for x in [0.0, 1.0, 2.0, 1.0, 2.0, 4.0, 1.0, 5.0] {
+                a.push(offset + x);
+            }
+            // Independent exact integer residuals have sum=16, squared sum=52.
+            assert_eq!(a.count(), 8);
+            assert_eq!(a.mean(), offset + 2.0);
+            assert!((a.variance() - 20.0 / 7.0).abs() < 1e-12);
+            assert_eq!(a.range(), (offset, offset + 5.0));
+            let mut b = WelfordMoments::new();
+            for x in [0.0, 1.0, 2.0, 1.0, 2.0, 4.0, 1.0, 5.0] {
+                b.push(x);
+            }
+            assert!((a.skewness() - b.skewness()).abs() < 1e-12);
+            assert!((a.excess_kurtosis() - b.excess_kurtosis()).abs() < 1e-12);
+        }
     }
 }
