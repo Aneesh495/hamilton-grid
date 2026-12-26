@@ -74,3 +74,30 @@ impl RunTelemetryTracker {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::coords::{Dir, WorldPos};
+
+    #[test]
+    fn mean_uses_all_food_events_after_retained_sample_cap() {
+        let mut tracker = RunTelemetryTracker::new(0);
+        let mut event = StepOutcome {
+            tick: 0, dir: Dir::Right, prev_head: WorldPos::new(0, 0),
+            next_head: WorldPos::new(1, 0), ate_food: true, ate_pickup: false,
+            vacated_tail: None, spawned_food: None, terminal: None,
+            batch_steps: 2, fast_digest: 0,
+        };
+        assert_eq!(tracker.mean_food_path(), 0.0);
+        for _ in 0..100_000 {
+            tracker.observe_step(&event, 1, 10, 0).unwrap();
+        }
+        assert_eq!(tracker.mean_food_path(), 2.0);
+        event.batch_steps = 100_002;
+        tracker.observe_step(&event, 1, 10, 0).unwrap();
+        assert_eq!(tracker.food_path_lengths.len(), 100_000);
+        assert_eq!(tracker.total_food_path, 300_002);
+        assert_eq!(tracker.mean_food_path(), 300_002.0 / 100_001.0);
+    }
+}
