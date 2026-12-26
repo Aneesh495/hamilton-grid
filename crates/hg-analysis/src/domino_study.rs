@@ -111,3 +111,131 @@ mod tests {
         assert!(count_domino_tilings(10,&[0;21]).is_none());
     }
 }
+
+/// Independently verify exact coverage by unit horizontal or vertical
+/// dominoes without invoking the frontier DP or rank enumeration.
+pub fn verify_domino_tiling(width:usize,blocked:&[u16],tiles:&[Domino])->bool{
+    if board_mask(width,blocked).is_none(){return false;}
+    let mut covered:Vec<bool>=(0..blocked.len()).flat_map(|r|
+        (0..width).map(move |c|blocked[r]&(1u16<<c)!=0)).collect();
+    for tile in tiles {
+        let (a,b)= (tile.first,tile.second);
+        if a.0>=blocked.len()||a.1>=width||b.0>=blocked.len()||b.1>=width||
+           a.0.abs_diff(b.0)+a.1.abs_diff(b.1)!=1 {return false;}
+        let i=a.0*width+a.1;let j=b.0*width+b.1;
+        if covered[i]||covered[j]{return false;}
+        covered[i]=true;covered[j]=true;
+    }
+    covered.into_iter().all(|x|x)
+}
+
+fn suffix_count(width:usize,blocked:&[u16],row:usize,incoming:u16,
+                memo:&mut BTreeMap<(usize,u16),u128>)->Option<u128>{
+    if row==blocked.len(){return Some(u128::from(incoming==0));}
+    if let Some(&n)=memo.get(&(row,incoming)){return Some(n);}
+    let mut count=0u128;
+    for (out,_) in choices(width,blocked,row,incoming){
+        count=count.checked_add(suffix_count(width,blocked,row+1,out,memo)?)?;
+    }
+    memo.insert((row,incoming),count);
+    Some(count)
+}
+
+/// Canonical zero-based rank traversal: lowest free cell first, horizontal
+/// branch before vertical, row by row. Skip exact suffix counts, without
+/// enumerating preceding tilings.
+pub fn unrank_domino_tiling(width:usize,blocked:&[u16],mut rank:u128)->Option<Vec<Domino>>{
+    board_mask(width,blocked)?;
+    let mut memo=BTreeMap::new();
+    if rank>=suffix_count(width,blocked,0,0,&mut memo)?{return None;}
+    let mut incoming=0u16;
+    let mut tiles=Vec::new();
+    for row in 0..blocked.len(){
+        let mut chosen=None;
+        for (out,local) in choices(width,blocked,row,incoming){
+            let n=suffix_count(width,blocked,row+1,out,&mut memo)?;
+            if rank>=n{rank-=n;}else{chosen=Some((out,local));break;}
+        }
+        let (out,mut local)=chosen?;
+        tiles.append(&mut local);
+        incoming=out;
+    }
+    if incoming!=0||rank!=0||!verify_domino_tiling(width,blocked,&tiles){return None;}
+    Some(tiles)
+}
+
+/// Calculate the canonical rank, independent of the supplied tile order
+/// or endpoint orientation. Invalid coverage is rejected before counting.
+pub fn rank_domino_tiling(width:usize,blocked:&[u16],tiles:&[Domino])->Option<u128>{
+    if !verify_domino_tiling(width,blocked,tiles){return None;}
+    let mut by_row=vec![Vec::new();blocked.len()];
+    for tile in tiles{
+        let (first,second)=if tile.first<=tile.second{(tile.first,tile.second)}
+                           else{(tile.second,tile.first)};
+        by_row[first.0].push(Domino{first,second});
+    }
+    for row in &mut by_row{row.sort_by_key(|t|(t.first,t.second));}
+    let mut memo=BTreeMap::new();
+    let (mut incoming,mut rank)=(0u16,0u128);
+    for row in 0..blocked.len(){
+        let mut chosen=None;
+        for (out,local) in choices(width,blocked,row,incoming){
+            let n=suffix_count(width,blocked,row+1,out,&mut memo)?;
+            if local==by_row[row]{if n==0{return None;}chosen=Some(out);break;}
+            rank=rank.checked_add(n)?;
+        }
+        incoming=chosen?;
+    }
+    if incoming!=0{return None;}
+    Some(rank)
+}
+
+#[cfg(test)]
+mod rank_tests{
+    use super::*;
+    fn literal(w:usize,h:usize,mask:u64,tiles:&mut Vec<Domino>,all:&mut Vec<Vec<Domino>>){
+        if mask==0{all.push(tiles.clone());return;}
+        let i=mask.trailing_zeros() as usize;
+        for j in [if i%w+1<w{Some(i+1)}else{None},if i/w+1<h{Some(i+w)}else{None}].into_iter().flatten(){
+            if mask&(1u64<<j)!=0{
+                tiles.push(Domino{first:(i/w,i%w),second:(j/w,j%w)});
+                literal(w,h,mask&!(1u64<<i)&!(1u64<<j),tiles,all);
+                tiles.pop();
+            }
+        }
+    }
+    #[test]
+    fn domino_rank_unrank_matches_every_literal_4_by_3_cover(){
+        let mut total=0usize;
+        for blocked in 0u64..4096{
+            let rows:Vec<_>=(0..3).map(|r|((blocked>>(r*4))&15) as u16).collect();
+            let mut all=Vec::new();
+            literal(4,3,4095^blocked,&mut Vec::new(),&mut all);
+            total+=all.len();
+            for (rank,tiles) in all.iter().enumerate(){
+                let actual=unrank_domino_tiling(4,&rows,rank as u128).unwrap();
+                assert_eq!(&actual,tiles);
+                assert_eq!(rank_domino_tiling(4,&rows,&actual),Some(rank as u128));
+                assert!(verify_domino_tiling(4,&rows,&actual));
+            }
+            assert!(unrank_domino_tiling(4,&rows,all.len() as u128).is_none());
+        }
+        assert_eq!(total,823);
+    }
+    #[test]
+    fn domino_rank_large_last_and_permutation_replay(){
+        let rows=[0;20];
+        let count=count_domino_tilings(10,&rows).unwrap().count;
+        for rank in [0,1,count/2,count-1]{
+            let mut tiles=unrank_domino_tiling(10,&rows,rank).unwrap();
+            assert!(verify_domino_tiling(10,&rows,&tiles));
+            tiles.reverse();
+            for tile in &mut tiles{std::mem::swap(&mut tile.first,&mut tile.second);}
+            assert_eq!(rank_domino_tiling(10,&rows,&tiles),Some(rank));
+            tiles.pop();
+            assert_eq!(rank_domino_tiling(10,&rows,&tiles),None);
+        }
+        assert!(unrank_domino_tiling(10,&rows,count).is_none());
+        assert_eq!(rank_domino_tiling(3,&[7,7],&[]),Some(0));
+    }
+}
