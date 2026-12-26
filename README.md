@@ -99,3 +99,11 @@ make soak-24h
 - Architecture Decision Records (12 ADRs): [docs/adr/README.md](docs/adr/README.md)
 - Source-Linked Walkthroughs: [docs/walkthroughs/](docs/walkthroughs/)
 - Rendered Architecture & Proof Diagrams: [docs/diagrams/](docs/diagrams/)
+
+
+## Standalone mathematical study
+
+The [exact finite domino tiling study](studies/domino/README.md) counts and
+ranks tilings of bounded abstract rectangles, verifies detached certificates
+with an independent cell-wise frontier oracle, and includes a dependency-free
+native Rust CLI. It is separate from the simulation and its existing gates.
