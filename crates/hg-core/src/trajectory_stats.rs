@@ -130,19 +130,19 @@ impl WelfordMoments {
     }
 
     pub fn skewness(&self) -> f64 {
-        if self.n < 3 || self.m2 <= 1e-18 {
+        if self.n < 3 || self.m2 <= 0.0 {
             return 0.0;
         }
         let nf = self.n as f64;
-        (nf.sqrt() * self.m3) / (self.m2.powf(1.5))
+        ((self.m3 / self.m2) / self.m2.sqrt()) * nf.sqrt()
     }
 
     pub fn excess_kurtosis(&self) -> f64 {
-        if self.n < 4 || self.m2 <= 1e-18 {
+        if self.n < 4 || self.m2 <= 0.0 {
             return 0.0;
         }
         let nf = self.n as f64;
-        (nf * self.m4) / (self.m2 * self.m2) - 3.0
+        ((self.m4 / self.m2) / self.m2) * nf - 3.0
     }
 
     pub fn range(&self) -> (f64, f64) {
@@ -281,5 +281,25 @@ mod merged_moment_tests {
         let mut far = WelfordMoments::new();
         far.push(1e308);
         assert!(one.merged(&far).is_none());
+    }
+}
+
+#[cfg(test)]
+mod standardized_scale_tests {
+    use super::WelfordMoments;
+
+    #[test]
+    fn standardized_moments_are_invariant_to_finite_coordinate_scale() {
+        // Independent integer central moments: n=8, m2=20, m3=24, m4=116.
+        let expected_skew = 8_f64.sqrt() * 24.0 / 20_f64.powf(1.5);
+        let expected_kurt = 8.0 * 116.0 / 400.0 - 3.0;
+        for scale in [1e-20, 1e-10, 1.0, 1e10, 1e20] {
+            let mut moments = WelfordMoments::new();
+            for x in [0.0, 1.0, 2.0, 1.0, 2.0, 4.0, 1.0, 5.0] {
+                moments.push(x * scale);
+            }
+            assert!((moments.skewness() - expected_skew).abs() < 1e-12);
+            assert!((moments.excess_kurtosis() - expected_kurt).abs() < 1e-12);
+        }
     }
 }
