@@ -58,6 +58,53 @@ impl WelfordMoments {
         self.m2 += term1;
     }
 
+
+    /// Merge independent (disjoint) abstract trajectory observations. Each side
+    /// may have chosen a different first-observation anchor; move the second
+    /// residual mean into the first coordinate system before computing the
+    /// central-moment correction. Returns None on count or numeric overflow.
+    pub fn merged(&self, other: &Self) -> Option<Self> {
+        if self.n == 0 {
+            return Some(other.clone());
+        }
+        if other.n == 0 {
+            return Some(self.clone());
+        }
+        let n = self.n.checked_add(other.n)?;
+        let a = self.n as f64;
+        let b = other.n as f64;
+        let total = n as f64;
+        let wa = a / total;
+        let wb = b / total;
+        let weight = a * wb;
+        let delta = (other.origin - self.origin) + (other.mean - self.mean);
+        let d2 = delta * delta;
+        let mean = self.mean + delta * wb;
+        let m2 = self.m2 + other.m2 + d2 * weight;
+        let m3 = self.m3
+            + other.m3
+            + d2 * delta * weight * (wa - wb)
+            + 3.0 * delta * (wa * other.m2 - wb * self.m2);
+        let m4 = self.m4
+            + other.m4
+            + d2 * d2 * weight * (wa * wa - wa * wb + wb * wb)
+            + 6.0 * d2 * (wa * wa * other.m2 + wb * wb * self.m2)
+            + 4.0 * delta * (wa * other.m3 - wb * self.m3);
+        if ![mean, m2, m3, m4].iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        Some(Self {
+            n,
+            origin: self.origin,
+            mean,
+            m2,
+            m3,
+            m4,
+            min: self.min.min(other.min),
+            max: self.max.max(other.max),
+        })
+    }
+
     pub fn count(&self) -> u64 {
         self.n
     }
@@ -186,5 +233,51 @@ mod offset_moment_tests {
             assert!((a.skewness() - b.skewness()).abs() < 1e-12);
             assert!((a.excess_kurtosis() - b.excess_kurtosis()).abs() < 1e-12);
         }
+    }
+}
+
+#[cfg(test)]
+mod merged_moment_tests {
+    use super::WelfordMoments;
+
+    #[test]
+    fn all_partition_boundaries_match_independent_integer_moments() {
+        let values = [0_i32, 1, 2, 1, 2, 4, 1, 5];
+        let powers = |power: u32| -> f64 {
+            values.iter().map(|v| (v - 2).pow(power)).sum::<i32>() as f64
+        };
+        for offset in [0.0, 2_f64.powi(40), 2_f64.powi(51)] {
+            for mask in 0..128 {
+                let mut result = WelfordMoments::new();
+                let mut block = WelfordMoments::new();
+                for (i, v) in values.iter().enumerate() {
+                    block.push(offset + f64::from(*v));
+                    if i == 7 || mask & (1 << i) != 0 {
+                        result = result.merged(&block).unwrap();
+                        block = WelfordMoments::new();
+                    }
+                }
+                assert_eq!(result.count(), 8);
+                assert_eq!(result.mean(), offset + 2.0);
+                assert!((result.m2 - powers(2)).abs() < 1e-10);
+                assert!((result.m3 - powers(3)).abs() < 1e-10);
+                assert!((result.m4 - powers(4)).abs() < 1e-10);
+                assert_eq!(result.range(), (offset, offset + 5.0));
+                assert_eq!(result.merged(&WelfordMoments::new()).unwrap().count(), 8);
+            }
+        }
+    }
+
+    #[test]
+    fn merge_rejects_unrepresentable_total_count_or_moments() {
+        let mut full = WelfordMoments::new();
+        full.push(1.0);
+        full.n = u64::MAX;
+        let mut one = WelfordMoments::new();
+        one.push(1.0);
+        assert!(full.merged(&one).is_none());
+        let mut far = WelfordMoments::new();
+        far.push(1e308);
+        assert!(one.merged(&far).is_none());
     }
 }
