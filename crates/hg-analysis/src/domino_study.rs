@@ -239,3 +239,211 @@ mod rank_tests{
         assert_eq!(rank_domino_tiling(3,&[7,7],&[]),Some(0));
     }
 }
+
+/// Detached count and optional canonical rank witness for an abstract board.
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub struct DominoCertificate {
+    pub width:usize,
+    pub blocked:Vec<u16>,
+    pub count:u128,
+    pub rank:Option<u128>,
+    pub tiles:Vec<Domino>,
+}
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum DominoReplay {
+    Verified{states:u64},
+    Unknown{states:u64},
+    Rejected,
+}
+
+pub fn make_domino_certificate(width:usize,blocked:&[u16],rank:Option<u128>)->Option<DominoCertificate>{
+    let count=count_domino_tilings(width,blocked)?.count;
+    let tiles=match rank{None=>Vec::new(),Some(r)=>unrank_domino_tiling(width,blocked,r)?};
+    Some(DominoCertificate{width,blocked:blocked.to_vec(),count,rank,tiles})
+}
+
+// Independent cell-by-cell frontier oracle. Mask bit k represents occupancy
+// at current cell + k. Unlike the producer, this never enumerates whole-row
+// placement combinations, and does not call choices or suffix_count.
+struct CellReplay<'a>{
+    width:usize,
+    blocked:&'a [u16],
+    memo:BTreeMap<(usize,u16),u128>,
+    budget:u64,
+    states:u64,
+}
+
+impl CellReplay<'_>{
+    fn blocked_at(&self,i:usize)->bool{
+        self.blocked[i/self.width]&(1u16<<(i%self.width))!=0
+    }
+    fn length(&self)->usize{self.width*self.blocked.len()}
+    fn horizontal(&self,i:usize,mask:u16)->bool{
+        i%self.width+1<self.width && mask&2==0 && !self.blocked_at(i+1)
+    }
+    fn vertical(&self,i:usize)->bool{
+        i+self.width<self.length() && !self.blocked_at(i+self.width)
+    }
+    fn count(&mut self,i:usize,mask:u16)->Result<u128,DominoReplay>{
+        if i==self.length(){return Ok(if mask==0{1}else{0});}
+        if let Some(&v)=self.memo.get(&(i,mask)){return Ok(v);}
+        if self.states==self.budget{return Err(DominoReplay::Unknown{states:self.states});}
+        self.states+=1;
+        let blocked=self.blocked_at(i);
+        let occupied=mask&1!=0;
+        let value=if blocked&&occupied{0}
+            else if blocked||occupied{self.count(i+1,mask>>1)?}
+            else {
+                let horizontal=if self.horizontal(i,mask){
+                    self.count(i+1,(mask|2)>>1)?
+                }else{0};
+                let vertical=if self.vertical(i){
+                    self.count(i+1,(mask|(1u16<<self.width))>>1)?
+                }else{0};
+                horizontal.checked_add(vertical).ok_or(DominoReplay::Rejected)?
+            };
+        self.memo.insert((i,mask),value);
+        Ok(value)
+    }
+    fn rank(&mut self,tiles:&[Domino])->Result<u128,DominoReplay>{
+        let mut start=vec![None;self.length()];
+        for tile in tiles{
+            let i=tile.first.0*self.width+tile.first.1;
+            start[i]=Some(tile.first.0==tile.second.0);
+        }
+        let mut mask=0u16;
+        let mut rank=0u128;
+        for i in 0..self.length(){
+            if self.blocked_at(i)||mask&1!=0{mask>>=1;continue;}
+            let horizontal=start[i].ok_or(DominoReplay::Rejected)?;
+            if horizontal{
+                if !self.horizontal(i,mask){return Err(DominoReplay::Rejected);}
+                mask=(mask|2)>>1;
+            }else{
+                if !self.vertical(i){return Err(DominoReplay::Rejected);}
+                if self.horizontal(i,mask){
+                    let earlier=self.count(i+1,(mask|2)>>1)?;
+                    rank=rank.checked_add(earlier).ok_or(DominoReplay::Rejected)?;
+                }
+                mask=(mask|(1u16<<self.width))>>1;
+            }
+        }
+        if mask!=0{return Err(DominoReplay::Rejected);}
+        Ok(rank)
+    }
+}
+
+fn canonical_tiles(tiles:&[Domino])->bool{
+    tiles.iter().all(|t|t.first<t.second)&&
+        tiles.windows(2).all(|w| (w[0].first,w[0].second)<(w[1].first,w[1].second))
+}
+
+/// Independent replay, with budget measured in new cell frontier states.
+/// An unknown status is never accepted as a proof.
+pub fn verify_domino_certificate(width:usize,blocked:&[u16],claim:&DominoCertificate,budget:u64)
+    ->DominoReplay{
+    if board_mask(width,blocked).is_none()||claim.width!=width||claim.blocked.as_slice()!=blocked{
+        return DominoReplay::Rejected;
+    }
+    if claim.rank.is_none()&&!claim.tiles.is_empty(){return DominoReplay::Rejected;}
+    if claim.rank.is_some()&&(!canonical_tiles(&claim.tiles)||
+       !verify_domino_tiling(width,blocked,&claim.tiles)){return DominoReplay::Rejected;}
+    let mut replay=CellReplay{width,blocked,memo:BTreeMap::new(),budget,states:0};
+    let exact=match replay.count(0,0){Ok(n)=>n,Err(out)=>return out};
+    if exact!=claim.count{return DominoReplay::Rejected;}
+    if let Some(rank)=claim.rank{
+        if rank>=exact{return DominoReplay::Rejected;}
+        match replay.rank(&claim.tiles){
+            Ok(value) if value==rank=>{},
+            Ok(_)=>return DominoReplay::Rejected,
+            Err(out)=>return out,
+        }
+    }
+    DominoReplay::Verified{states:replay.states}
+}
+
+/// Canonical bounded text encoding. This is only a mathematical claim
+/// until independent replay verifies source and contents.
+impl DominoCertificate {
+    pub fn encode(&self)->String{
+        use std::fmt::Write;
+        let mut out=String::from("DOMINO-STUDY 1\n");
+        writeln!(&mut out,"board {} {}",self.width,self.blocked.len()).unwrap();
+        for row in &self.blocked{writeln!(&mut out,"{row}").unwrap();}
+        writeln!(&mut out,"count {}",self.count).unwrap();
+        let rank=self.rank.map(|r|r.to_string()).unwrap_or_else(||"-".into());
+        writeln!(&mut out,"rank {rank}").unwrap();
+        writeln!(&mut out,"tiles {}",self.tiles.len()).unwrap();
+        for t in &self.tiles{writeln!(&mut out,"{} {} {} {}",t.first.0,t.first.1,t.second.0,t.second.1).unwrap();}
+        out.push_str("end\n");out
+    }
+
+    pub fn decode(text:&str)->Option<Self>{
+        if text.len()>65536{return None;}
+        let mut it=text.split_ascii_whitespace();
+        fn value<T:std::str::FromStr>(it:&mut std::str::SplitAsciiWhitespace<'_>)->Option<T>{
+            it.next()?.parse().ok()
+        }
+        if it.next()? !="DOMINO-STUDY"||it.next()? !="1"||it.next()? !="board"{return None;}
+        let width:usize=value(&mut it)?;
+        let height:usize=value(&mut it)?;
+        if !(1..=MAX_WIDTH).contains(&width)||height>MAX_HEIGHT{return None;}
+        let mut blocked=Vec::with_capacity(height);
+        for _ in 0..height{blocked.push(value(&mut it)?);}
+        board_mask(width,&blocked)?;
+        if it.next()? !="count"{return None;}
+        let count=value(&mut it)?;
+        if it.next()? !="rank"{return None;}
+        let rank_text=it.next()?;
+        let rank=if rank_text=="-"{None}else{Some(rank_text.parse().ok()?)};
+        if it.next()? !="tiles"{return None;}
+        let n:usize=value(&mut it)?;
+        if n>width*height/2{return None;}
+        let mut tiles=Vec::with_capacity(n);
+        for _ in 0..n{tiles.push(Domino{first:(value(&mut it)?,value(&mut it)?),
+            second:(value(&mut it)?,value(&mut it)?)});}
+        if it.next()? !="end"||it.next().is_some()||!canonical_tiles(&tiles){return None;}
+        let result=Self{width,blocked,count,rank,tiles};
+        if result.encode()==text{Some(result)}else{None}
+    }
+}
+
+#[cfg(test)]
+mod detached_tests{
+    use super::*;
+    #[test]
+    fn domino_detached_count_and_rank_replay_all_small_masks(){
+        for blocked in 0u16..4096{
+            let rows:Vec<_>=(0..3).map(|r|(blocked>>(4*r))&15).collect();
+            let c=make_domino_certificate(4,&rows,None).unwrap();
+            let parsed=DominoCertificate::decode(&c.encode()).unwrap();
+            let DominoReplay::Verified{states}=verify_domino_certificate(4,&rows,&parsed,100000) else{panic!()};
+            assert_eq!(verify_domino_certificate(4,&rows,&parsed,states-1),DominoReplay::Unknown{states:states-1});
+            if c.count>0{
+                for rank in [0,c.count-1]{
+                    let c=make_domino_certificate(4,&rows,Some(rank)).unwrap();
+                    let decoded=DominoCertificate::decode(&c.encode()).unwrap();
+                    assert!(matches!(verify_domino_certificate(4,&rows,&decoded,100000),DominoReplay::Verified{..}));
+                }
+            }
+        }
+    }
+    #[test]
+    fn domino_detached_hard_rank_and_tampering(){
+        let rows=[0;20];
+        let rank=289415868852204573601981u128-1;
+        let c=make_domino_certificate(10,&rows,Some(rank)).unwrap();
+        let decoded=DominoCertificate::decode(&c.encode()).unwrap();
+        let DominoReplay::Verified{states}=verify_domino_certificate(10,&rows,&decoded,1_000_000) else{panic!()};
+        assert_eq!(states,44559);
+        assert_eq!(verify_domino_certificate(10,&rows,&decoded,states-1),DominoReplay::Unknown{states:states-1});
+        for mode in 0..4{
+            let mut bad=c.clone();
+            match mode{0=>bad.count+=1,1=>bad.rank=Some(rank-1),2=>bad.blocked[0]=1,_=>{bad.tiles.pop();}}
+            assert_eq!(verify_domino_certificate(10,&rows,&bad,1_000_000),DominoReplay::Rejected);
+        }
+        assert!(DominoCertificate::decode(&c.encode().trim_end()).is_none());
+        assert!(DominoCertificate::decode(&c.encode().replace("board 10","board 010")).is_none());
+    }
+}
