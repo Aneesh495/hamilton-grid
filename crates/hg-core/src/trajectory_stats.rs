@@ -258,7 +258,9 @@ mod merged_moment_tests {
                     }
                 }
                 assert_eq!(result.count(), 8);
-                assert_eq!(result.mean(), offset + 2.0);
+                // Residual mean is subject to ordinary binary64 rounding.
+                assert!((result.mean - 2.0).abs() < 1e-12);
+                assert!((result.mean() - offset - 2.0).abs() < 1e-12);
                 assert!((result.m2 - powers(2)).abs() < 1e-10);
                 assert!((result.m3 - powers(3)).abs() < 1e-10);
                 assert!((result.m4 - powers(4)).abs() < 1e-10);
