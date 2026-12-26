@@ -19,7 +19,7 @@ EXPECTED = {
 def run(args, cwd, input_text=None):
     result = subprocess.run(args, cwd=cwd, input=input_text, text=True, capture_output=True)
     if result.returncode:
-        raise RuntimeError(f"{args}: {result.stderr}\\n{result.stdout}")
+        raise RuntimeError(f"{args}: {result.stderr}\n{result.stdout}")
     return result.stdout
 
 
@@ -55,4 +55,7 @@ with tempfile.TemporaryDirectory() as directory:
     unknown = subprocess.run([str(cli), "verify", str(proof), "0"], cwd=dest, input=board,
                              text=True, capture_output=True)
     assert unknown.returncode != 0 and unknown.stderr.startswith("UNKNOWN ")
+    support = run([str(cli), "support"], dest, "4 1\n0\n")
+    assert support.splitlines() == ["DOMINO-SUPPORT 1", "total 1",
+                                     "0 0 0 1 1", "0 1 0 2 0", "0 2 0 3 1"]
     print("DOMINO ISOLATED SOURCE: identical archive, relocated native suite and CLI passed")
