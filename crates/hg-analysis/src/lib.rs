@@ -5,6 +5,7 @@ pub mod batch_materializer_audit;
 pub mod corridor_bottleneck;
 pub mod corridor_width_map;
 pub mod cycle_spectral;
+pub mod domino_study;
 pub mod hazard_avoidance_study;
 pub mod multi_seed_matrix;
 pub mod rng_autocorr;
