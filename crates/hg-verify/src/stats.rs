@@ -83,6 +83,9 @@ impl LatencySummary {
 }
 
 pub fn run_swap_pool_uniformity_audit(seed: u64, buckets: usize, samples: u64) -> UniformityReport {
+    if let Some(report) = UniformityReport::invalid_population(buckets, samples) {
+        return report;
+    }
     let pool = SwapFreePool::new(buckets as u32);
     let mut rng = DeterministicRng::new(RngKind::Xoroshiro256PlusPlus, seed);
     let mut counts = vec![0u64; buckets];
@@ -137,4 +140,27 @@ pub fn run_rng_suite_uniformity(seed: u64) -> Vec<(String, UniformityReport)> {
         run_swap_pool_uniformity_audit(seed, 100, 100_000),
     ));
     out
+}
+
+
+#[cfg(test)]
+mod uniformity_population_tests {
+    use super::*;
+
+    #[test]
+    fn empty_swap_pool_audit_is_not_a_verified_population() {
+        for (buckets, samples) in [(0, 0), (0, 10), (8, 0)] {
+            let report = run_swap_pool_uniformity_audit(42, buckets, samples);
+            assert!(!report.passed);
+            assert!(report.chi_squared.is_finite());
+            assert_eq!(report.min_count, 0);
+            assert_eq!(report.max_count, 0);
+        }
+        if let Some(oversized) = (u32::MAX as usize).checked_add(1) {
+            assert!(!run_swap_pool_uniformity_audit(42, oversized, 1).passed);
+        }
+        let valid = run_swap_pool_uniformity_audit(42, 1, 10);
+        assert!(valid.passed);
+        assert_eq!(valid.min_count, 10);
+    }
 }
