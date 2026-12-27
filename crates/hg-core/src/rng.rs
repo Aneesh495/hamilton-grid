@@ -220,8 +220,31 @@ pub struct UniformityReport {
     pub passed: bool,
 }
 
+impl UniformityReport {
+    /// Unsampleable populations are not statistical passes; numeric fields
+    /// use finite sentinel zeros and no draw is consumed.
+    pub fn invalid_population(buckets: usize, samples: u64) -> Option<Self> {
+        if buckets != 0 && buckets <= u32::MAX as usize && samples != 0 {
+            return None;
+        }
+        Some(Self {
+            buckets,
+            samples,
+            expected_per_bucket: 0.0,
+            chi_squared: 0.0,
+            max_rel_dev: 0.0,
+            min_count: 0,
+            max_count: 0,
+            passed: false,
+        })
+    }
+}
+
 /// Evaluates Pearson chi-squared uniformity of `uniform_u32(buckets)` across `samples`.
 pub fn check_uniformity(rng: &mut DeterministicRng, buckets: usize, samples: u64) -> UniformityReport {
+    if let Some(report) = UniformityReport::invalid_population(buckets, samples) {
+        return report;
+    }
     let mut counts = vec![0u64; buckets];
     for _ in 0..samples {
         let idx = rng.uniform_u32(buckets as u32) as usize;
@@ -256,5 +279,32 @@ pub fn check_uniformity(rng: &mut DeterministicRng, buckets: usize, samples: u64
         min_count: min_c,
         max_count: max_c,
         passed,
+    }
+}
+
+
+#[cfg(test)]
+mod uniformity_population_tests {
+    use super::*;
+
+    #[test]
+    fn impossible_uniformity_populations_do_not_pass_or_consume_draws() {
+        let mut rng = DeterministicRng::new(RngKind::SplitMix64, 42);
+        let original = rng.state_words();
+        for (buckets, samples) in [(0, 0), (0, 10), (8, 0)] {
+            let report = check_uniformity(&mut rng, buckets, samples);
+            assert!(!report.passed);
+            assert_eq!(report.min_count, 0);
+            assert_eq!(report.max_count, 0);
+            assert!(report.chi_squared.is_finite());
+            assert_eq!(rng.state_words(), original);
+        }
+        if let Some(oversized) = (u32::MAX as usize).checked_add(1) {
+            assert!(!check_uniformity(&mut rng, oversized, 1).passed);
+            assert_eq!(rng.state_words(), original);
+        }
+        let valid = check_uniformity(&mut rng, 1, 10);
+        assert!(valid.passed);
+        assert_eq!(valid.min_count, 10);
     }
 }
