@@ -41,6 +41,10 @@ fn domino_actual_offline_cli_entrypoint(){
     std::fs::write(&cert,bad).unwrap();
     assert!(!run(&binary,&["verify",path,"100000"],board).status.success());
     assert!(!run(&binary,&["count"],"4 3 0 0 16").status.success());
+    let support=run(&binary,&["support"],"4 1\n0\n");
+    assert!(support.status.success());
+    assert_eq!(String::from_utf8(support.stdout).unwrap(),
+               "DOMINO-SUPPORT 1\ntotal 1\n0 0 0 1 1\n0 1 0 2 0\n0 2 0 3 1\n");
 }
 
 #[test]

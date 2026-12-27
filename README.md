@@ -104,6 +104,6 @@ make soak-24h
 ## Standalone mathematical study
 
 The [exact finite domino tiling study](studies/domino/README.md) counts and
-ranks tilings of bounded abstract rectangles, verifies detached certificates
+ranks tilings of bounded abstract rectangles, computes exact edge support, verifies detached certificates
 with an independent cell-wise frontier oracle, and includes a dependency-free
 native Rust CLI. It is separate from the simulation and its existing gates.

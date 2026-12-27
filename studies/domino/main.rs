@@ -1,7 +1,7 @@
 //! Offline abstract domino tiling study; no simulation or routing code.
 #[path="../../crates/hg-analysis/src/domino_study.rs"]
 mod domino_study;
-use domino_study::{DominoCertificate,DominoReplay,make_domino_certificate,verify_domino_certificate};
+use domino_study::{DominoCertificate,DominoReplay,domino_support_counts,make_domino_certificate,verify_domino_certificate};
 use std::io::{self,Read};
 
 fn bounded(reader:impl Read)->Result<String,String>{
@@ -28,12 +28,20 @@ fn board(text:&str)->Result<(usize,Vec<u16>),String>{
 
 fn run()->Result<(),String>{
     let args:Vec<String>=std::env::args().skip(1).collect();
-    let usage="usage: domino-study count | rank R | verify CERTIFICATE BUDGET (board via stdin)";
+    let usage="usage: domino-study count | rank R | support | verify CERTIFICATE BUDGET (board via stdin)";
     match args.as_slice(){
         [mode] if mode=="count"=>{
             let (w,rows)=board(&bounded(io::stdin().lock())?)?;
             let cert=make_domino_certificate(w,&rows,None).ok_or("invalid board")?;
             print!("{}",cert.encode());Ok(())
+        }
+        [mode] if mode=="support"=>{
+            let (w,rows)=board(&bounded(io::stdin().lock())?)?;
+            let report=domino_support_counts(w,&rows).ok_or("invalid board")?;
+            println!("DOMINO-SUPPORT 1");
+            println!("total {}",report.total);
+            for e in report.edges{println!("{} {} {} {} {}",e.first.0,e.first.1,e.second.0,e.second.1,e.count);}
+            Ok(())
         }
         [mode,rank] if mode=="rank"=>{
             let rank=rank.parse::<u128>().map_err(|_|"invalid rank")?;

@@ -52,3 +52,21 @@ builds plus a relocated rebuild, checks all file bytes, compiles the actual
 native CLI and independent replay tests, and verifies a detached rank
 certificate from outside the source directory. No datasets, generated
 binaries or simulation engine are included.
+
+## Exact edge support
+
+```sh
+/tmp/domino-study support < /tmp/domino-board.txt
+```
+
+A support count is the number of complete tilings containing a given unit
+domino. Output lists every locally admissible edge in canonical coordinate
+order (first row, first column, second row, second column, count), including
+edges that cannot occur. When the total is positive, a count equal to the
+total means forced; zero means impossible. The implementation combines
+forward row counts and memoized suffix counts at each local transition,
+without enumerating complete tilings. Independent literal covers across all
+4096 masks account for 2911 tile incidences; the hard-board check confirms
+every cell's incident support sums to the total and symmetry is preserved.
+The detached certificate command verifies total and rank, not the support
+report itself.

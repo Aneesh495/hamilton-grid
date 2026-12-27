@@ -447,3 +447,127 @@ mod detached_tests{
         assert!(DominoCertificate::decode(&c.encode().replace("board 10","board 010")).is_none());
     }
 }
+
+/// Exact support count for a particular adjacent-cell domino in the full
+/// tiling family. Zero means impossible; total (when nonzero) means forced.
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub struct DominoEdgeSupport {
+    pub first:(usize,usize),
+    pub second:(usize,usize),
+    pub count:u128,
+}
+
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub struct DominoSupport {
+    pub total:u128,
+    pub edges:Vec<DominoEdgeSupport>,
+}
+
+/// Compute every edge's exact inclusion count in one forward/backward
+/// profile traversal, rather than enumerating complete tilings or solving
+/// a new full counting problem for every candidate edge.
+pub fn domino_support_counts(width:usize,blocked:&[u16])->Option<DominoSupport>{
+    board_mask(width,blocked)?;
+    let mut memo=BTreeMap::new();
+    let total=suffix_count(width,blocked,0,0,&mut memo)?;
+    let mut support=BTreeMap::new();
+    for r in 0..blocked.len(){
+        for c in 0..width{
+            if blocked[r]&(1u16<<c)!=0{continue;}
+            if c+1<width&&blocked[r]&(1u16<<(c+1))==0{
+                support.insert(((r,c),(r,c+1)),0u128);
+            }
+            if r+1<blocked.len()&&blocked[r+1]&(1u16<<c)==0{
+                support.insert(((r,c),(r+1,c)),0u128);
+            }
+        }
+    }
+    let mut front=BTreeMap::from([(0u16,1u128)]);
+    for row in 0..blocked.len(){
+        let mut next=BTreeMap::new();
+        for (incoming,prefix_count) in front{
+            for(out,tiles) in choices(width,blocked,row,incoming){
+                let suffix=suffix_count(width,blocked,row+1,out,&mut memo)?;
+                if suffix==0{continue;}
+                let through=prefix_count.checked_mul(suffix)?;
+                for t in tiles{
+                    let existing=support.get_mut(&(t.first,t.second))?;
+                    *existing=existing.checked_add(through)?;
+                }
+                let n=next.entry(out).or_insert(0u128);
+                *n=n.checked_add(prefix_count)?;
+            }
+        }
+        front=next;
+    }
+    let edges=support.into_iter().map(|((first,second),count)|DominoEdgeSupport{first,second,count}).collect();
+    Some(DominoSupport{total,edges})
+}
+
+#[cfg(test)]
+mod support_tests{
+    use super::*;
+    type Key=((usize,usize),(usize,usize));
+    fn literal(w:usize,h:usize,mask:u64,tiles:&mut Vec<Key>,counts:&mut BTreeMap<Key,u128>)->u128{
+        if mask==0{
+            for &tile in tiles.iter(){*counts.entry(tile).or_default()+=1;}
+            return 1;
+        }
+        let i=mask.trailing_zeros()as usize;
+        let mut total=0;
+        for j in [if i%w+1<w{Some(i+1)}else{None},if i/w+1<h{Some(i+w)}else{None}].into_iter().flatten(){
+            if mask&(1u64<<j)!=0{
+                tiles.push(((i/w,i%w),(j/w,j%w)));
+                total+=literal(w,h,mask&!(1u64<<i)&!(1u64<<j),tiles,counts);
+                tiles.pop();
+            }
+        }
+        total
+    }
+    #[test]
+    fn domino_support_counts_match_literal_cover_incidence_all_4096_masks(){
+        let mut incidences=0u128;
+        for mask in 0u64..4096{
+            let rows:Vec<_>=(0..3).map(|r|((mask>>(4*r))&15)as u16).collect();
+            let report=domino_support_counts(4,&rows).unwrap();
+            let mut oracle=BTreeMap::new();
+            let total=literal(4,3,4095^mask,&mut Vec::new(),&mut oracle);
+            assert_eq!(report.total,total);
+            let positive:BTreeMap<_,_>=report.edges.iter().filter(|e|e.count!=0)
+                .map(|e|((e.first,e.second),e.count)).collect();
+            assert_eq!(positive,oracle);
+            incidences+=positive.values().sum::<u128>();
+            // Include each feasible zero-support local edge, not just observed ones.
+            let available=4095^mask;
+            let expected=(0..12).filter(|&i|available&(1<<i)!=0).map(|i|
+                usize::from(i%4<3&&available&(1<<(i+1))!=0)+
+                usize::from(i/4<2&&available&(1<<(i+4))!=0)).sum::<usize>();
+            assert_eq!(report.edges.len(),expected);
+        }
+        assert_eq!(incidences,2911);
+    }
+    #[test]
+    fn domino_support_conserves_hard_board_incidence_and_forced_edges(){
+        let forced=domino_support_counts(4,&[0]).unwrap();
+        assert_eq!(forced.total,1);
+        assert_eq!(forced.edges.iter().map(|e|e.count).collect::<Vec<_>>(),vec![1,0,1]);
+        let report=domino_support_counts(10,&[0;20]).unwrap();
+        assert_eq!(report.total,289415868852204573601981);
+        assert_eq!(report.edges.len(),370);
+        let counts:BTreeMap<_,_>=report.edges.iter().map(|e|((e.first,e.second),e.count)).collect();
+        let mut incident=vec![0u128;200];
+        for e in &report.edges{
+            incident[e.first.0*10+e.first.1]+=e.count;
+            incident[e.second.0*10+e.second.1]+=e.count;
+            let a=(e.first.0,9-e.first.1);let b=(e.second.0,9-e.second.1);
+            assert_eq!(counts[&if a<=b{(a,b)}else{(b,a)}],e.count);
+        }
+        assert!(incident.iter().all(|&n|n==report.total));
+        assert_eq!(report.edges.iter().map(|e|e.count).sum::<u128>(),report.total*100);
+        for key in [((0,0),(0,1)),((9,4),(10,4))]{
+            let mut blocked=[0u16;20];
+            blocked[key.0.0]|=1<<key.0.1;blocked[key.1.0]|=1<<key.1.1;
+            assert_eq!(counts[&key],count_domino_tilings(10,&blocked).unwrap().count);
+        }
+    }
+}
