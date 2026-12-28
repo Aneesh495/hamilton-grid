@@ -188,8 +188,16 @@ mod tests {
     }
 
     #[test]
+    fn browser_preset_literal_hazard_placement_matches_native() {
+        let (sim, route)=build_certified_perimeter_avoid_sim(32,32,10,28,20261213).unwrap();
+        assert_eq!(route.len(),124);
+        assert_eq!(sim.body.to_vec_tail_to_head(),(0..10).collect::<Vec<_>>());
+        assert_eq!(sim.hazard_cells,vec![218,834,578,858,594,590,602,850,454,470,722,90,854,586,202,582,70,846,730,462,74,450,338,466,838,78,82,322]);
+    }
+
+    #[test]
     fn certified_perimeter_routes_preserve_fixed_body_and_avoid_all_tokens() {
-        for (w,h,len,ticks) in [(8,8,24,1024),(16,12,32,2048),(64,64,16,8192)] {
+        for (w,h,len,ticks) in [(8,8,24,1024),(9,7,6,1024),(16,12,32,2048),(64,64,16,8192)] {
             let (mut sim,route)=build_certified_perimeter_avoid_sim(w,h,len,120,71).unwrap();
             assert_eq!(route.len(),2*(w+h) as usize-4);
             let hazards=sim.hazard_cells.clone();

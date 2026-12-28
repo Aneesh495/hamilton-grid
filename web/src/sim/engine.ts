@@ -8,7 +8,7 @@ import {
   chooseTokenAvoidDir,
 } from "./competitive.js";
 import { chooseCertifiedShortcutDir, CycleTable } from "./cycle.js";
-import { areAdjacent, DenseOccupancy, SparseChunkMap, stepIndex, stepWorld } from "./occupancy.js";
+import { areAdjacent, DenseOccupancy, dirBetweenIndices, SparseChunkMap, stepIndex, stepWorld } from "./occupancy.js";
 import { DeterministicRng } from "./rng.js";
 import {
   CellKind,
@@ -25,6 +25,23 @@ import {
 
 function growsOnFood(mode: SimConfig["mode"]): boolean {
   return mode === "finite_standard" || mode === "endless_rerun" || mode === "infinite_arena";
+}
+
+// This native-compatible route is a closed fixed-length perimeter,
+// not a Hamiltonian cycle over every playable board cell.
+function avoidancePerimeter(cfg: SimConfig): number[] | null {
+  const w = cfg.width, h = cfg.height;
+  const length = cfg.initialLength;
+  if (cfg.mode !== "total_token_avoid" || cfg.topology !== "bounded_wall" ||
+      cfg.obstaclePreset !== "none" || cfg.growthPerFood !== 0 || cfg.nonGrowthPickupCount !== 0 ||
+      !Number.isSafeInteger(w) || !Number.isSafeInteger(h) || w < 2 || h < 2 || w > 2000 || h > 2000 ||
+      !Number.isSafeInteger(length) || length < 1 || length + 4 > 2 * (w + h) - 4) return null;
+  const cells: number[] = [];
+  for (let x = 0; x < w; x++) cells.push(x);
+  for (let y = 1; y < h; y++) cells.push(y * w + w - 1);
+  for (let x = w - 2; x >= 0; x--) cells.push((h - 1) * w + x);
+  for (let y = h - 2; y > 0; y--) cells.push(y * w);
+  return cells;
 }
 
 // Validate the complete finite checkpoint before changing any live state.
@@ -99,6 +116,7 @@ export class HamiltonEngine {
   sparseFood: [number, number] | null = null;
 
   cycle: CycleTable | null = null;
+  private avoidanceRing: number[] | null = null;
   rng: DeterministicRng;
   currentDir: Dir = Dir.Right;
   pendingGrowth = 0;
@@ -135,6 +153,7 @@ export class HamiltonEngine {
   private initFromConfig(cfg: SimConfig): void {
     this.config = { ...cfg };
     this.rng = new DeterministicRng(cfg.rngKind, cfg.seed);
+    this.avoidanceRing = avoidancePerimeter(cfg);
     this.tick = 0;
     this.rawTicks = 0;
     this.batchedTicks = 0;
@@ -193,7 +212,13 @@ export class HamiltonEngine {
 
     let initBody: number[];
     let initDir: Dir;
-    if (this.cycle && cfg.obstaclePreset === "none") {
+    if (cfg.policy === "token_avoid_certified" && this.avoidanceRing) {
+      initBody = this.avoidanceRing.slice(0, cfg.initialLength);
+      const head = initBody[initBody.length - 1];
+      initDir = cfg.initialLength >= 2
+        ? dirBetweenIndices(initBody[initBody.length - 2], head, w, h, false)!
+        : dirBetweenIndices(head, this.avoidanceRing[1], w, h, false)!;
+    } else if (this.cycle && cfg.obstaclePreset === "none") {
       const aligned = this.cycle.alignedInitialBody(cfg.initialLength);
       initBody = aligned.body;
       initDir = aligned.dir;
@@ -282,7 +307,8 @@ export class HamiltonEngine {
       return;
     }
 
-    if (this.config.mode === "total_token_avoid" && this.cycle) {
+    const perimeterPlacement = this.config.policy === "token_avoid_certified" && this.avoidanceRing !== null;
+    if (this.config.mode === "total_token_avoid" && (this.cycle || perimeterPlacement)) {
       // Place certified 4-spaced interior hazard tokens guaranteed bypassable on CombHorizontal
       const w = this.config.width;
       const h = this.config.height;
@@ -294,8 +320,13 @@ export class HamiltonEngine {
         }
       }
       const target = Math.min(this.config.hazardTokenCount, cands.length);
+      // Native perimeter workload uses a separate, fixed SplitMix stream;
+      // this preserves the game's RNG state and matches seeded hazard order.
+      const placementRng = perimeterPlacement
+        ? new DeterministicRng("splitmix64", this.config.seed ^ 0xa01d_706bn)
+        : this.rng;
       for (let i = 0; i < target; i++) {
-        const j = i + this.rng.uniformU32(cands.length - i);
+        const j = i + placementRng.uniformU32(cands.length - i);
         const tmp = cands[i];
         cands[i] = cands[j];
         cands[j] = tmp;
@@ -365,6 +396,34 @@ export class HamiltonEngine {
         return;
       }
     }
+  }
+
+  // Revalidate the concrete body, route, items and orientation before
+  // advertising or using the certificate. A restored/manual/heuristic state
+  // can lose the proof even while the underlying rectangle has a full cycle.
+  activeAvoidanceRoute(): readonly number[] | null {
+    const ring = this.avoidanceRing;
+    const body = this.body;
+    const occ = this.occ;
+    if (this.config.mode !== "total_token_avoid" || this.config.policy !== "token_avoid_certified" ||
+        !ring || !body || !occ || this.config.topology !== "bounded_wall" ||
+        this.config.growthPerFood !== 0 || this.pendingGrowth !== 0 ||
+        this.terminal !== null || this.foodCell !== null || this.pickups.length !== 0 ||
+        body.len !== this.config.initialLength || body.len + 4 > ring.length ||
+        occ.snakeCount !== body.len) return null;
+    for (const cell of ring) {
+      const kind = occ.kind(cell);
+      if (kind === CellKind.Food || kind === CellKind.Pickup ||
+          kind === CellKind.Obstacle || kind === CellKind.Hazard) return null;
+    }
+    const cells = body.toArrayTailToHead();
+    const tailIndex = ring.indexOf(cells[0]);
+    if (tailIndex < 0 || cells.some((cell, offset) => cell !== ring[(tailIndex + offset) % ring.length])) return null;
+    if (cells.length > 1 && dirBetweenIndices(cells[cells.length - 2], cells[cells.length - 1],
+        occ.width, occ.height, false) !== this.currentDir) return null;
+    const next = ring[(tailIndex + cells.length) % ring.length];
+    if (occ.kind(next) !== CellKind.Empty) return null;
+    return ring;
   }
 
   selectAutoDir(): Dir {
@@ -461,7 +520,20 @@ export class HamiltonEngine {
           wrap,
         );
 
-      case "token_avoid_certified":
+      case "token_avoid_certified": {
+        const ring = this.activeAvoidanceRoute();
+        if (ring) {
+          const next = ring[(ring.indexOf(head) + 1) % ring.length];
+          const direction = dirBetweenIndices(head, next, occ.width, occ.height, false);
+          if (direction !== null) {
+            this.lastDelta = 1;
+            this.lastGapToTail = ring.length - body.len + 1;
+            this.lastHeadroom = 4;
+            return direction;
+          }
+        }
+        // Unsupported or disturbed layouts retain the heuristic, explicitly
+        // without the separately verified closed-route certificate.
         return chooseTokenAvoidDir(
           head,
           tail,
@@ -472,6 +544,7 @@ export class HamiltonEngine {
           this.hazards,
           wrap,
         );
+      }
 
       case "manual":
         return this.currentDir;
@@ -791,10 +864,7 @@ export class HamiltonEngine {
   }
 
   certificateInfo(): CycleCertificateInfo {
-    if (this.cycle) {
-      return this.cycle.verifyCertificate();
-    }
-    return {
+    const info: CycleCertificateInfo = this.cycle ? this.cycle.verifyCertificate() : {
       width: this.config.width,
       height: this.config.height,
       wrap: this.config.topology === "torus_wrap",
@@ -811,6 +881,16 @@ export class HamiltonEngine {
           : "heuristic_search_only",
       errors: ["No Hamiltonian cycle certificate for active topology"],
     };
+    if (this.config.mode === "total_token_avoid" && this.config.policy === "token_avoid_certified") {
+      const ring = this.activeAvoidanceRoute();
+      info.avoidance = {
+        valid: ring !== null,
+        routeCells: ring?.length ?? 0,
+        bodyLength: this.body?.len ?? 0,
+        freeHeadroom: ring ? ring.length - this.body!.len : 0,
+      };
+    }
+    return info;
   }
 
   telemetry(tpsMeasured: number): SimTelemetry {
@@ -882,7 +962,8 @@ export class HamiltonEngine {
       tpsMeasured,
       monotoneInvariantOk: this.monotoneOk,
       memoryBytes:
-        occ.byteSize() + body.byteSize() + (this.cycle ? this.cycle.byteSize() : 0),
+        occ.byteSize() + body.byteSize() + (this.cycle ? this.cycle.byteSize() : 0) +
+        (this.avoidanceRing ? this.avoidanceRing.length * 8 : 0),
     };
   }
 
@@ -997,6 +1078,7 @@ export class HamiltonEngine {
     this.occ = occ;
     this.body = body;
     this.cycle = cycle;
+    this.avoidanceRing = avoidancePerimeter(cfg);
     this.segAge = segAge;
     this.rng = rng;
     this.foodCell = foodCell;
