@@ -99,10 +99,17 @@ try {
         super(...args);
         this.addEventListener("message",ev=>{
           const row=ev.data,p=row?.heatProfile;
-          if(row?.type==="snapshot"&&row.gridW===32&&row.gridH===32&&row.isFullGrid&&row.cert?.avoidance){
+          if(row?.type==="snapshot"&&row.cert?.width===32&&row.cert?.height===32&&row.cert?.avoidance&&
+              row.viewX0<=0&&row.viewY0<=0&&row.viewX0+row.gridW>=32&&row.viewY0+row.gridH>=32){
             const t=row.telemetry, kinds=row.kinds;
-            const hazards=Array.from(kinds.entries()).filter(([,k])=>k===7).map(([i])=>i);
-            const body=Array.from(kinds.entries()).filter(([,k])=>k===1||k===2||k===3).map(([i])=>i);
+            // Small-board watch uses a padded viewport rather than a full-grid
+            // snapshot. Recover actual global coordinates from its declared origin.
+            const cells=Array.from(kinds.entries()).flatMap(([i,k])=>{
+              const x=row.viewX0+i%row.gridW,y=row.viewY0+Math.floor(i/row.gridW);
+              return x>=0&&x<32&&y>=0&&y<32?[[y*32+x,k]]:[];
+            });
+            const hazards=cells.filter(([,k])=>k===7).map(([i])=>i);
+            const body=cells.filter(([,k])=>k===1||k===2||k===3).map(([i])=>i);
             if(stats.avoidanceRows.length<100)stats.avoidanceRows.push({tick:t.rawTicks,head:t.headY*32+t.headX,length:t.length,
               deaths:t.deaths,resets:t.resets,score:t.score,food:t.foodX,terminal:t.terminal,hazards,body,cert:row.cert.avoidance});
           }
@@ -215,7 +222,13 @@ try {
   await until(async()=>await evaluate("document.getElementById('inspector-cert-body')?.textContent?.includes('CERTIFIED PERIMETER')"),"actual browser perimeter certificate not displayed",15000);
   await evaluate("(()=>{const e=document.getElementById('range-speed');e.value='2';e.dispatchEvent(new Event('input',{bubbles:true}));})()");
   await click("btn-play-pause");
-  const rows=await until(async()=>{const rows=await evaluate("hgFrameProbe.avoidanceRows");return rows.length>=4&&rows.at(-1).tick>=372?rows:null;},"real browser token avoidance did not complete three laps",20000);
+  let rows;
+  try {
+    rows=await until(async()=>{const rows=await evaluate("hgFrameProbe.avoidanceRows");return rows.length>=4&&rows.at(-1).tick>=372?rows:null;},"real browser token avoidance did not complete three laps",20000);
+  } catch(error) {
+    console.log("TOKEN AVOID PROFILE DIAGNOSTIC",JSON.stringify({hud:await state(),rows:await evaluate("hgFrameProbe.avoidanceRows.slice(-3)")}));
+    throw error;
+  }
   await click("btn-play-pause");
   const ring=124, literalAt=position=>{const i=position%ring;if(i<32)return i;if(i<63)return (i-31)*32+31;if(i<94)return 31*32+30-(i-63);return (124-i)*32;};
   const hazardSet=[70,74,78,82,90,202,218,322,338,450,454,462,466,470,578,582,586,590,594,602,722,730,834,838,846,850,854,858];
