@@ -311,6 +311,7 @@ impl DenseSim {
         }
         let chosen = match self.config.spawn_rule {
             SpawnRule::UniformFreeCell => self.occ.free_pool.sample_uniform(&mut self.rng),
+            SpawnRule::CanonicalCombV1 => self.sample_canonical_comb(),
             SpawnRule::AdversarialFarCorner => self.sample_adversarial_far_corner(),
             SpawnRule::AdversarialOppositeCycle => self.sample_adversarial_opposite_cycle(cycle_rank),
         };
@@ -327,6 +328,29 @@ impl DenseSim {
             }
             None
         }
+    }
+
+    // This is a rank scan over the actual occupancy, including noncontiguous
+    // bodies after legal shortcuts. The uniform draw is independent of the
+    // swap-index pool's ordering. A contiguous batch may use closed-form rank selection.
+    fn sample_canonical_comb(&mut self) -> Option<u32> {
+        use crate::comb_spawn::{canonical_comb_cell, canonical_comb_rank};
+        let width = self.config.width;
+        let height = self.config.height;
+        let n = width.checked_mul(height)?;
+        let head = canonical_comb_rank(width, height, self.body.head()?)?;
+        let free = self.occ.free_pool.free_count();
+        if free == 0 { return None; }
+        let mut pick = self.rng.uniform_u32(free);
+        for offset in 1..n {
+            let rank = (head + offset) % n;
+            let cell = canonical_comb_cell(width, height, rank)?;
+            if self.occ.kind(cell) == CellKind::Empty {
+                if pick == 0 { return Some(cell); }
+                pick -= 1;
+            }
+        }
+        None
     }
 
     fn sample_adversarial_far_corner(&mut self) -> Option<u32> {

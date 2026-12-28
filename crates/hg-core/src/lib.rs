@@ -10,6 +10,7 @@ pub mod body_ring;
 pub mod canonical_diff_log;
 pub mod canonical_hash;
 pub mod coords;
+pub mod comb_spawn;
 pub mod dense_rle_codec;
 pub mod engine;
 pub mod fenwick_sim;
@@ -45,6 +46,7 @@ pub use bitplane_codec::{
 pub use body_ring::{DenseBodyRing, SparseBodyRing};
 pub use canonical_diff_log::{ChainedStateLink, HashChainedAuditTrail};
 pub use canonical_hash::{describe_terminal, diff_snapshots, full_canonical_digest, SnapshotDiff};
+pub use comb_spawn::{canonical_comb_cell, canonical_comb_rank};
 pub use coords::{are_adjacent, dir_between_indices, step_index, Dir, GridPos, WorldPos};
 pub use dense_rle_codec::{decode_dirs_rle, encode_dirs_rle, RleEncodeStats};
 pub use engine::{DenseSim, SimSnapshot, SparseSim, StepOutcome};
