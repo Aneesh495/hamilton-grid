@@ -3,7 +3,7 @@
 
 use hg_core::{DenseSim, InvariantAuditLedger, SimConfig};
 use hg_cycle::{
-    verify_contiguous_batch_against_raw, ContiguousBatchRunner, CyclePattern, CycleTable,
+    audit_contiguous_batch_endpoint, ContiguousBatchRunner, CyclePattern, CycleTable,
 };
 use hg_replay::{json_obj, JsonValue};
 
@@ -16,6 +16,7 @@ pub struct BatchMilestoneAudit {
     pub turns: u64,
     pub invariant_ok: bool,
     pub next_food_raw_match_ok: bool,
+    pub next_food_exact_replay_match: Option<bool>,
 }
 
 impl BatchMilestoneAudit {
@@ -34,6 +35,9 @@ impl BatchMilestoneAudit {
                 "next_food_raw_match_ok",
                 JsonValue::Bool(self.next_food_raw_match_ok),
             ),
+            ("raw_match_scope", JsonValue::String("movement/growth only; exact replay separately reported".into())),
+            ("next_food_exact_replay_match", self.next_food_exact_replay_match
+                .map(JsonValue::Bool).unwrap_or(JsonValue::Null)),
         ])
     }
 }
@@ -65,11 +69,13 @@ pub fn audit_batch_materialization_milestones(
         }
         let mat = runner.materialize_dense_sim(cfg.clone(), &cycle, false)?;
         let invariant_ok = ledger.audit_and_record(&mat).is_ok();
-        let next_food_raw_match_ok = if mat.len_check_playable() && mat.terminal.is_none() {
-            verify_contiguous_batch_against_raw(&mat, &cycle).is_ok()
+        let endpoint = if mat.len_check_playable() && mat.terminal.is_none() {
+            Some(audit_contiguous_batch_endpoint(&mat, &cycle))
         } else {
-            true
+            None
         };
+        let next_food_raw_match_ok = endpoint.as_ref().map(|r| r.is_ok()).unwrap_or(true);
+        let next_food_exact_replay_match = endpoint.map(|r| r.map(|a| a.exact_replay_match()).unwrap_or(false));
         out.push(BatchMilestoneAudit {
             target_len: mat.body.len(),
             total_ticks: mat.tick,
@@ -78,6 +84,7 @@ pub fn audit_batch_materialization_milestones(
             turns: mat.turns,
             invariant_ok,
             next_food_raw_match_ok,
+            next_food_exact_replay_match,
         });
         next_idx += 1;
     }

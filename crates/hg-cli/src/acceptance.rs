@@ -37,15 +37,22 @@ pub fn run_acceptance(
     let gate1_ok = cycle_rep.get("passed").and_then(|v| v.as_bool()).unwrap_or(false);
 
     // Gate 2: 1000x1000 full-fill witness + workloads + >= 100M ticks
-    let (ff, workload_rows) = run_full_fill_and_workloads(
+    let (ff, workload_rows, independently_reconciled_raw_ticks) = run_full_fill_and_workloads(
         1000,
         1000,
         20261213,
         CyclePattern::CombHorizontal,
         out_dir,
     )?;
-    let gate2_ok = ff.terminal == Some(TerminalReason::VictoryFullBoard)
+    let gate2_full_board_witness = ff.terminal == Some(TerminalReason::VictoryFullBoard)
         && ff.final_length == 1_000_000;
+    let gate2_sampled_replay_match = ff.batch_exact_replay_samples > 0
+        && ff.batch_replay_mismatch_samples == 0;
+    // Original G02 also requires at least 100M independently reconciled raw ticks.
+    // Report the conservative counted per-step auditor evidence rather than
+    // replacing it with the much larger raw-throughput or batched total.
+    let gate2_ok = qualify_original_gate2(gate2_full_board_witness, gate2_sampled_replay_match,
+        independently_reconciled_raw_ticks);
 
     // Gate 3: real-time no-growth pilot soak (honestly distinguish pilot vs 24h wall-clock)
     let soak_rep = run_soak(soak_secs, 20261213, &out_dir.join("soak"))?;
@@ -99,6 +106,9 @@ pub fn run_acceptance(
         ("all_workloads_passed", JsonValue::Bool(failed_cnt == 0 && timeout_cnt == 0)),
         ("workload_results", JsonValue::Array(workload_rows)),
         ("gate1_cycle_oracle_passed", JsonValue::Bool(gate1_ok)),
+        ("gate2_full_fill_witness_completed", JsonValue::Bool(gate2_full_board_witness)),
+        ("gate2_sampled_exact_replay_passed", JsonValue::Bool(gate2_sampled_replay_match)),
+        ("gate2_independently_reconciled_raw_ticks", JsonValue::Number(independently_reconciled_raw_ticks as f64)),
         ("gate2_full_fill_passed", JsonValue::Bool(gate2_ok)),
         ("gate3_pilot_soak_passed", JsonValue::Bool(soak_pilot_ok)),
         ("gate3_24h_soak_passed", JsonValue::Bool(soak_24h_ok)),
@@ -129,11 +139,12 @@ pub fn run_acceptance(
             test_ref: "hamilton-grid full-fill --width 1000 --height 1000".to_string(),
             raw_evidence_path: "full_fill_witness.json".to_string(),
             observed_outcome: format!(
-                "len={}/1000000, raw_ticks={}, wall={:.2}s, raw_tps={:.0}",
-                ff.final_length, ff.raw_ticks, ff.wall_secs, ff.raw_tps
+                "len={}/1000000, raw_ticks={}, wall={:.2}s, raw_tps={:.0}, exact_replay_samples={}, replay_mismatches={}, independent_raw_ticks={}",
+                ff.final_length, ff.raw_ticks, ff.wall_secs, ff.raw_tps, ff.batch_exact_replay_samples,
+                ff.batch_replay_mismatch_samples, independently_reconciled_raw_ticks
             ),
-            status: if gate2_ok { GateStatus::Passed } else { GateStatus::Failed },
-            proof_classification: "measured_witness".to_string(),
+            status: if gate2_ok { GateStatus::Passed } else if gate2_full_board_witness { GateStatus::Unverified } else { GateStatus::Failed },
+            proof_classification: if gate2_ok { "measured_witness_with_required_reconciliation".to_string() } else { "full_board_witness_original_reconciliation_gate_unverified".to_string() },
         },
         EvidenceItem {
             requirement_id: "G3-NOGROWTH-SOAK-24H".to_string(),
@@ -205,4 +216,22 @@ pub fn run_acceptance(
         !soak_24h_ok
     );
     Ok(())
+}
+
+
+fn qualify_original_gate2(full_board: bool, sampled_replay: bool, independently_reconciled_ticks: u64) -> bool {
+    full_board && sampled_replay && independently_reconciled_ticks >= 100_000_000
+}
+
+#[cfg(test)]
+mod gate2_evidence_tests {
+    use super::*;
+
+    #[test]
+    fn full_board_or_raw_throughput_alone_cannot_close_original_gate() {
+        assert!(!qualify_original_gate2(true, false, 105_000_000));
+        assert!(!qualify_original_gate2(true, true, 99_999_999));
+        assert!(!qualify_original_gate2(false, true, 105_000_000));
+        assert!(qualify_original_gate2(true, true, 100_000_000));
+    }
 }

@@ -216,38 +216,123 @@ impl ContiguousBatchRunner {
     }
 }
 
-/// Verifies `ContiguousBatchRunner::advance_to_next_food` against raw single-step
-/// `DenseSim::step` over a proven skip segment up to food arrival (checking intermediate
-/// ticks, head/tail positions, turns, and tick count).
-pub fn verify_contiguous_batch_against_raw(
+/// Separates verified movement/growth from exact replay state after the next
+/// food spawn. Equal probability distributions are not equal deterministic
+/// sequences when their free-cell order differs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchEndpointAudit {
+    pub skipped: u64,
+    pub raw_next_food: Option<u32>,
+    pub batched_next_food: Option<u32>,
+    pub rng_matches: bool,
+    pub free_pool_order_matches: bool,
+}
+
+impl BatchEndpointAudit {
+    pub fn exact_replay_match(&self) -> bool {
+        self.raw_next_food == self.batched_next_food
+            && self.rng_matches && self.free_pool_order_matches
+    }
+}
+
+/// Real raw traversal through one food arrival. Reject geometry, growth,
+/// score or counter disagreement. Report post-spawn identity independently:
+/// the batched cycle-rank sampler and raw swap-index sampler need not agree.
+pub fn audit_contiguous_batch_endpoint(
     start_sim: &DenseSim,
     cycle: &CycleTable,
-) -> Result<u64, String> {
+) -> Result<BatchEndpointAudit, String> {
     let mut runner = ContiguousBatchRunner::from_contiguous_sim(start_sim, cycle)?;
     let (skipped, ate) = runner.advance_to_next_food(cycle)?;
     if !ate {
-        return Ok(0);
+        return Err("no food arrival available for endpoint audit".to_string());
     }
-
     let mut raw = start_sim.clone();
-    let total_steps = skipped + 1;
-    for _ in 0..total_steps {
+    for _ in 0..(skipped + 1) {
         let head = raw.body.head().ok_or("missing head")?;
         let d = cycle.dir_at(head);
         raw.step_with_cycle_ranks(d, Some(&cycle.rank));
     }
-
+    let materialized = runner.materialize_dense_sim(start_sim.config.clone(), cycle, false)?;
     if raw.tick != runner.tick
         || raw.turns != runner.turns
-        || raw.body.len() != runner.len
+        || raw.body.to_vec_tail_to_head() != materialized.body.to_vec_tail_to_head()
         || raw.foods_eaten != runner.foods_eaten
-        || raw.body.head().map(|c| cycle.rank[c as usize] as usize) != Some(runner.r_head)
-        || raw.body.tail().map(|c| cycle.rank[c as usize] as usize) != Some(runner.r_tail)
+        || raw.score != runner.score
+        || raw.terminal != runner.terminal
+        || raw.current_dir != materialized.current_dir
+        || raw.pending_growth != materialized.pending_growth
+        || raw.resets != runner.resets
+        || raw.raw_ticks != runner.raw_ticks + skipped
+        || raw.batched_ticks + skipped != runner.batched_ticks
     {
         return Err(format!(
-            "batch vs raw mismatch: raw(tick={}, turns={}, len={}) vs runner(tick={}, turns={}, len={})",
-            raw.tick, raw.turns, raw.body.len(), runner.tick, runner.turns, runner.len
+            "batch vs raw movement, growth or counter mismatch at tick {}", raw.tick
         ));
     }
-    Ok(skipped)
+    Ok(BatchEndpointAudit {
+        skipped,
+        raw_next_food: raw.food_cell,
+        batched_next_food: materialized.food_cell,
+        rng_matches: raw.rng == materialized.rng,
+        // Pool order is future-relevant: it maps the next uniform RNG draw
+        // to a cell. A reconstructed occupancy mask alone is insufficient.
+        free_pool_order_matches: raw.occ.free_pool.free_slice()
+            == materialized.occ.free_pool.free_slice(),
+    })
+}
+
+/// Verified movement and growth to one food arrival, not post-spawn replay
+/// identity. Use `audit_contiguous_batch_endpoint` for the full distinction.
+pub fn verify_contiguous_batch_against_raw(
+    start_sim: &DenseSim,
+    cycle: &CycleTable,
+) -> Result<u64, String> {
+    if start_sim.terminal.is_some() {
+        return Ok(0);
+    }
+    Ok(audit_contiguous_batch_endpoint(start_sim, cycle)?.skipped)
+}
+
+#[cfg(test)]
+mod endpoint_audit_tests {
+    use super::*;
+    use crate::CyclePattern;
+    use hg_core::SimConfig;
+
+    #[test]
+    fn rank_and_swap_index_food_are_not_always_exact_replay_equivalent() {
+        let cycle = CycleTable::build(6, 4, false, CyclePattern::CombHorizontal).unwrap();
+        let (body, dir) = cycle.aligned_initial_body(3);
+        let mut spawn_differences = 0;
+        let mut ordering_differences = 0;
+        for seed in 0..64 {
+            let sim = DenseSim::with_initial_body(SimConfig::standard_board(6, 4, seed),
+                &body, dir, false).unwrap();
+            let audit = audit_contiguous_batch_endpoint(&sim, &cycle).unwrap();
+            assert!(audit.rng_matches);
+            if audit.raw_next_food != audit.batched_next_food {
+                spawn_differences += 1;
+                assert!(!audit.exact_replay_match());
+            }
+            if !audit.free_pool_order_matches {
+                ordering_differences += 1;
+                assert!(!audit.exact_replay_match());
+            }
+        }
+        assert!(spawn_differences > 0, "same random index can select different free cells");
+        assert!(ordering_differences > 0, "occupancy reconstruction can reorder the free pool");
+    }
+
+    #[test]
+    fn final_food_has_exact_terminal_endpoint_and_no_pool_order_gap() {
+        let cycle = CycleTable::build(4, 4, false, CyclePattern::CombHorizontal).unwrap();
+        let (body, dir) = cycle.aligned_initial_body(15);
+        let sim = DenseSim::with_initial_body(SimConfig::standard_board(4, 4, 7),
+            &body, dir, false).unwrap();
+        let audit = audit_contiguous_batch_endpoint(&sim, &cycle).unwrap();
+        assert_eq!(audit.raw_next_food, None);
+        assert_eq!(audit.batched_next_food, None);
+        assert!(audit.exact_replay_match());
+    }
 }

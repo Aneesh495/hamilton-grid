@@ -28,8 +28,8 @@ pub use avoid_corridor::{
     default_certified_avoid_cycle, prove_token_avoid_corridor_viability, AvoidanceViabilityProof,
 };
 pub use batch_fill::{
-    flush_to_contiguous_cycle, is_body_contiguous_on_cycle, verify_contiguous_batch_against_raw,
-    ContiguousBatchRunner,
+    audit_contiguous_batch_endpoint, flush_to_contiguous_cycle, is_body_contiguous_on_cycle,
+    verify_contiguous_batch_against_raw, BatchEndpointAudit, ContiguousBatchRunner,
 };
 pub use bridge_detector::{analyze_biconnectivity_and_bridges, BiconnectedReport};
 pub use builder::{CycleBuildError, CyclePattern, CycleTable};
