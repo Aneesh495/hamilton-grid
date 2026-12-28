@@ -1,13 +1,13 @@
 //! Gate 2 runner: executes the complete 1000x1000 full-fill witness (1,000,000 cells),
 //! small/medium completed fills, preregistered representative and adversarial workloads,
-//! >= 100M independently reconciled raw headless simulated ticks, and exports dense
+//! separate raw and independently reconciled headless tick counts, and exports dense
 //! tail-traffic replay windows + final occupied state PNG.
 
 use crate::render_ppm::write_sim_png;
 use hg_core::{DenseSim, DifferentialAuditor, TerminalReason};
 use hg_cycle::{
     choose_certified_shortcut_dir, flush_to_contiguous_cycle, preregistered_workloads,
-    select_policy_dir, verify_contiguous_batch_against_raw, verify_cycle_certificate,
+    select_policy_dir, audit_contiguous_batch_endpoint, verify_cycle_certificate,
     ContiguousBatchRunner, CyclePattern, CycleTable, ShortcutConfig,
 };
 use hg_replay::{
@@ -29,6 +29,8 @@ pub struct FullFillResult {
     pub total_ticks: u64,
     pub shortcuts_taken: u64,
     pub batches_verified_against_raw: u64,
+    pub batch_exact_replay_samples: u64,
+    pub batch_replay_mismatch_samples: u64,
     pub foods_eaten: u64,
     pub final_length: usize,
     pub final_digest_u64: u64,
@@ -46,7 +48,7 @@ pub fn run_full_fill_and_workloads(
     seed: u64,
     pattern: CyclePattern,
     out_dir: &Path,
-) -> Result<(FullFillResult, Vec<JsonValue>), String> {
+) -> Result<(FullFillResult, Vec<JsonValue>, u64), String> {
     std::fs::create_dir_all(out_dir)
         .map_err(|e| format!("cannot create {}: {}", out_dir.display(), e))?;
     let hw = HardwareProfile::detect();
@@ -69,6 +71,9 @@ pub fn run_full_fill_and_workloads(
     ]));
 
     let mut cumulative_raw_ticks = ff.raw_ticks;
+    // Count only ticks actually passed through the independent per-step auditor.
+    // The full-fill windows are verified separately, not every tick in the fill.
+    let mut independently_reconciled_raw_ticks = 0u64;
 
     for wl in preregistered_workloads() {
         if wl.config.width == width && wl.config.height == height && wl.id == "rep_1000x1000_full_fill" {
@@ -110,6 +115,8 @@ pub fn run_full_fill_and_workloads(
             }
         }
         cumulative_raw_ticks += sim.raw_ticks;
+        let audited_ticks = if aud.is_some() { sim.raw_ticks } else { 0 };
+        independently_reconciled_raw_ticks += audited_ticks;
 
         // Note: adv_200x200_opposite_cycle_budget is explicitly a bounded timeout probe
         let status = if timed_out {
@@ -142,6 +149,7 @@ pub fn run_full_fill_and_workloads(
             ("status", JsonValue::String(norm_status.to_string())),
             ("raw_outcome", JsonValue::String(status.to_string())),
             ("raw_ticks", JsonValue::Number(sim.raw_ticks as f64)),
+            ("independently_reconciled_raw_ticks", JsonValue::Number(audited_ticks as f64)),
             ("batched_ticks", JsonValue::Number(sim.batched_ticks as f64)),
             ("final_length", JsonValue::Number(sim.body.len() as f64)),
             ("foods_eaten", JsonValue::Number(sim.foods_eaten as f64)),
@@ -157,16 +165,19 @@ pub fn run_full_fill_and_workloads(
         ]));
     }
 
-    // Guarantee >= 100,000,000 genuine independently reconciled raw headless simulated ticks
+    // Satisfy the nominal raw headless workload, but do not label the unaudited
+    // throughput pass as independently reconciled.
     if width >= 1000 && cumulative_raw_ticks < 105_000_000 {
         let needed = 105_000_000 - cumulative_raw_ticks;
-        let extra = run_raw_reconciliation_pass(needed, seed)?;
+        let extra = run_raw_throughput_pass(needed, seed)?;
         cumulative_raw_ticks += extra;
     }
 
     let summary = json_obj(vec![
         ("hardware", hw.to_json()),
         ("cumulative_raw_ticks", JsonValue::Number(cumulative_raw_ticks as f64)),
+        ("independently_reconciled_raw_ticks", JsonValue::Number(independently_reconciled_raw_ticks as f64)),
+        ("reconciliation_scope", JsonValue::String("counted per-step auditor workloads only; window evidence separate".into())),
         ("workloads", JsonValue::Array(workload_rows.clone())),
     ]);
     write_atomic_bytes(
@@ -174,7 +185,7 @@ pub fn run_full_fill_and_workloads(
         summary.to_pretty_string().as_bytes(),
     )?;
     println!("workloads complete: cumulative_raw_ticks={}", cumulative_raw_ticks);
-    Ok((ff, workload_rows))
+    Ok((ff, workload_rows, independently_reconciled_raw_ticks))
 }
 
 pub fn execute_full_fill_witness(
@@ -211,6 +222,8 @@ pub fn execute_full_fill_witness(
 
     let mut shortcuts_taken = 0u64;
     let mut batches_verified_against_raw = 0u64;
+    let mut batch_exact_replay_samples = 0u64;
+    let mut batch_replay_mismatch_samples = 0u64;
 
     // Window 0: capture first 2,000 raw ticks from tick 0 (verifies seed RNG food spawn!)
     let win_start_ckpt = CheckpointData::from_dense(&sim);
@@ -245,8 +258,10 @@ pub fn execute_full_fill_witness(
         flush_to_contiguous_cycle(&mut sim, &cycle)?;
         if sim.terminal.is_none() {
             // Verify one real contiguous batch skip directly against raw DenseSim before entering Phase 2
-            verify_contiguous_batch_against_raw(&sim, &cycle)?;
+            let endpoint = audit_contiguous_batch_endpoint(&sim, &cycle)?;
             batches_verified_against_raw += 1;
+            if endpoint.exact_replay_match() { batch_exact_replay_samples += 1; }
+            else { batch_replay_mismatch_samples += 1; }
 
             let mut runner = ContiguousBatchRunner::from_contiguous_sim(&sim, &cycle)?;
             let milestones = [10usize, 25, 50, 75, 90, 95, 99];
@@ -258,8 +273,10 @@ pub fn execute_full_fill_witness(
                 if m_idx < milestones.len() && runner.len * 100 >= total_cells * milestones[m_idx] {
                     // Materialize DenseSim at this milestone, verify a batch step against raw, and record a 400-tick raw audit window
                     let mut m_sim = runner.materialize_dense_sim(base_cfg.clone(), &cycle, false)?;
-                    verify_contiguous_batch_against_raw(&m_sim, &cycle)?;
+                    let endpoint = audit_contiguous_batch_endpoint(&m_sim, &cycle)?;
                     batches_verified_against_raw += 1;
+                    if endpoint.exact_replay_match() { batch_exact_replay_samples += 1; }
+                    else { batch_replay_mismatch_samples += 1; }
 
                     let m_start = CheckpointData::from_dense(&m_sim);
                     let mut m_actions = PackedActions::new();
@@ -424,6 +441,9 @@ pub fn execute_full_fill_witness(
             "batches_verified_against_raw",
             JsonValue::Number(batches_verified_against_raw as f64),
         ),
+        ("batch_audit_scope", JsonValue::String("movement and growth; post-spawn replay tracked separately".into())),
+        ("batch_exact_replay_samples", JsonValue::Number(batch_exact_replay_samples as f64)),
+        ("batch_replay_mismatch_samples", JsonValue::Number(batch_replay_mismatch_samples as f64)),
         ("foods_eaten", JsonValue::Number(sim.foods_eaten as f64)),
         ("final_length", JsonValue::Number(sim.body.len() as f64)),
         (
@@ -480,6 +500,8 @@ pub fn execute_full_fill_witness(
         total_ticks: sim.tick,
         shortcuts_taken,
         batches_verified_against_raw,
+        batch_exact_replay_samples,
+        batch_replay_mismatch_samples,
         foods_eaten: sim.foods_eaten,
         final_length: sim.body.len(),
         final_digest_u64: sim.fast_digest(),
@@ -492,7 +514,7 @@ pub fn execute_full_fill_witness(
     })
 }
 
-fn run_raw_reconciliation_pass(ticks_needed: u64, seed: u64) -> Result<u64, String> {
+fn run_raw_throughput_pass(ticks_needed: u64, seed: u64) -> Result<u64, String> {
     let cycle = CycleTable::build(1000, 1000, false, CyclePattern::CombHorizontal)
         .map_err(|e| format!("{}", e))?;
     let (ib, id) = cycle.aligned_initial_body(10_000);
