@@ -185,3 +185,89 @@ test("worker snapshot identifies the exact processed input, not merely the next 
     delete globalThis.self;
   }
 });
+
+
+test("frame exchange correlates acknowledgement, superseded input and lifecycle", async () => {
+  const {FrameExchange}=await import("../dist/ui/frame_exchange.js");
+  const x=new FrameExchange();
+  const first=x.beginLifecycle();
+  assert.equal(x.reserve(),null);
+  assert.equal(x.receive(first+1),false,"unrelated snapshot cannot unlock worker");
+  assert.equal(x.receive(first),true);
+  x.queueInput(100,1);
+  const req=x.reserve();
+  const input=x.takeInput();
+  assert.ok(input);
+  assert.equal(x.observeDraw(null,110),false);
+  assert.equal(x.latencyMs,null);
+  assert.equal(x.reserve(),null);
+  assert.equal(x.receive(req),true);
+  const ack={seq:input.seq,status:"applied",rawTicks:1,resets:0};
+  assert.equal(x.observeDraw(ack,128),true);
+  assert.equal(x.latencyMs,28);
+  assert.equal(x.observeDraw(ack,150),false,"same drawn frame cannot be counted twice");
+
+  x.queueInput(200,0);
+  x.queueInput(201,1);
+  const a=x.reserve(), chosen=x.takeInput();
+  assert.equal(chosen.dir,1);
+  assert.equal(chosen.startedAt,201);
+  x.queueInput(204,2);
+  assert.equal(x.receive(a),true);
+  assert.equal(x.observeDraw({seq:chosen.seq,status:"applied",rawTicks:2,resets:0},210),false);
+  assert.equal(x.latencyMs,null);
+  assert.equal(x.status,"pending");
+  const b=x.reserve(), second=x.takeInput();
+  assert.equal(x.receive(b),true);
+  assert.equal(x.observeDraw({seq:second.seq,status:"rejected",rawTicks:3,resets:0},220),true);
+  assert.equal(x.status,"rejected");
+  assert.equal(x.latencyMs,null);
+  const old=x.reserve();
+  const lifecycle=x.beginLifecycle();
+  assert.equal(x.receive(old),false,"restart must not accept an earlier episode snapshot");
+  assert.equal(x.reserve(),null);
+  assert.equal(x.receive(lifecycle),true);
+  assert.equal(x.status,"idle");
+});
+
+test("real controller frame loop bounds worker queue and samples only a drawn acknowledged snapshot", async () => {
+  const savedWindow=globalThis.window, savedRAF=globalThis.requestAnimationFrame, savedPerf=globalThis.performance;
+  let now=100;
+  globalThis.window={addEventListener(){}};
+  globalThis.requestAnimationFrame=()=>0;
+  globalThis.performance={now:()=>now};
+  try {
+    const {HamiltonApp}=await import("../dist/ui/app.js");
+    const {FrameExchange}=await import("../dist/ui/frame_exchange.js");
+    const app=Object.create(HamiltonApp.prototype);
+    const posted=[],drawn=[];
+    const prior={inputAck:null,requestId:0};
+    Object.assign(app,{exchange:new FrameExchange(), config:config(), running:true,stepsPerFrame:250,
+      viewMinX:0,viewMinY:0,viewMaxX:8,viewMaxY:8,fpsCounterFrames:0,
+      fpsWindowStart:100,measuredFps:60,latestSnap:prior,
+      postWorker:req=>posted.push(req),drawFrame:snap=>drawn.push(snap),updateLatencyHud:()=>{}});
+    app.exchange.queueInput(100,1);
+    now=101;
+    app.frameLoop(now);
+    assert.deepEqual(posted.map(r=>r.type),["step","snapshot_request"]);
+    assert.equal(posted[0].count,1,"manual input is measured on a single step, not a bulk batch");
+    assert.equal(app.exchange.latencyMs,null);
+    for(let i=0;i<100;i++){now++;app.frameLoop(now);}
+    assert.equal(posted.length,2,"no queued auto steps while one snapshot is outstanding");
+    app.handleWorkerMessage({type:"snapshot",requestId:999,inputAck:{seq:posted[0].inputSeq,status:"applied"}});
+    assert.equal(app.latestSnap,prior);
+    const id=posted[1].requestId;
+    assert.equal(app.exchange.receive(id),true);
+    const actual={requestId:id,inputAck:{seq:posted[0].inputSeq,status:"applied",rawTicks:1,resets:0}};
+    app.latestSnap=actual;
+    now=220;app.frameLoop(now);
+    assert.equal(drawn.at(-1),actual);
+    assert.equal(app.exchange.latencyMs,120);
+    assert.equal(posted.length,4);
+    assert.equal(posted[2].count,250,"ordinary watch stepping resumes after acknowledgement");
+  } finally {
+    globalThis.window=savedWindow;
+    globalThis.requestAnimationFrame=savedRAF;
+    globalThis.performance=savedPerf;
+  }
+});

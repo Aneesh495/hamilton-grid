@@ -14,15 +14,24 @@ import {
 } from "./types.js";
 
 export type WorkerRequest =
-  | { type: "init"; config: SimConfig }
-  | { type: "step"; count: number; dir?: Dir | undefined }
+  | { type: "init"; config: SimConfig; requestId?: number | undefined }
+  | { type: "step"; count: number; dir?: Dir | undefined; inputSeq?: number }
   | { type: "set_policy"; policy: SimConfig["policy"] }
-  | { type: "snapshot_request"; x0: number; y0: number; vw: number; vh: number; fullGrid: boolean }
+  | { type: "snapshot_request"; x0: number; y0: number; vw: number; vh: number; fullGrid: boolean; requestId?: number | undefined }
   | { type: "export_ckpt" }
-  | { type: "restore_ckpt"; ckpt: SimCheckpointJson }
+  | { type: "restore_ckpt"; ckpt: SimCheckpointJson; requestId?: number | undefined }
   | { type: "start_action_replay"; actions: string };
 
+export interface InputAck {
+  seq: number;
+  status: "applied" | "rejected" | "replay" | "no_step";
+  rawTicks: number;
+  resets: number;
+}
+
 export interface WorkerSnapshotPayload {
+  requestId?: number | undefined;
+  inputAck: InputAck | null;
   type: "snapshot";
   telemetry: SimTelemetry;
   cert: CycleCertificateInfo;
@@ -40,6 +49,7 @@ export interface WorkerSnapshotPayload {
 let engine = new HamiltonEngine(defaultConfig1000());
 let replayQueue: Dir[] = [];
 let replayIdx = 0;
+let lastInputAck: InputAck | null = null;
 
 let tpsWindowStart = performance.now();
 let tpsWindowTicks = 0;
@@ -81,7 +91,7 @@ function sampleCycleViewport(x0: number, y0: number, vw: number, vh: number): Ar
   return out;
 }
 
-function buildSnapshot(x0: number, y0: number, vw: number, vh: number, fullGrid: boolean): WorkerSnapshotPayload {
+function buildSnapshot(x0: number, y0: number, vw: number, vh: number, fullGrid: boolean, requestId?: number): WorkerSnapshotPayload {
   refreshTps();
   const cert = engine.certificateInfo();
   const tel = engine.telemetry(measuredTps);
@@ -97,6 +107,8 @@ function buildSnapshot(x0: number, y0: number, vw: number, vh: number, fullGrid:
     }
     return {
       type: "snapshot",
+      requestId,
+      inputAck: lastInputAck,
       telemetry: tel,
       cert,
       recentArcs: [...engine.recentArcs],
@@ -114,6 +126,8 @@ function buildSnapshot(x0: number, y0: number, vw: number, vh: number, fullGrid:
   const vp = engine.extractViewportWindow(x0, y0, vw, vh);
   return {
     type: "snapshot",
+    requestId,
+    inputAck: lastInputAck,
     telemetry: tel,
     cert,
     recentArcs: [...engine.recentArcs],
@@ -139,12 +153,13 @@ ctx.onmessage = (ev: MessageEvent<WorkerRequest>) => {
     case "init": {
       replayQueue = [];
       replayIdx = 0;
+      lastInputAck = null;
       engine = new HamiltonEngine({
         ...msg.config,
         seed: typeof msg.config.seed === "bigint" ? msg.config.seed : BigInt(msg.config.seed),
       });
       resetTps();
-      const snap = buildSnapshot(0, 0, Math.min(80, msg.config.width || 80), Math.min(60, msg.config.height || 60), msg.config.width > 0 && msg.config.width <= 1000);
+      const snap = buildSnapshot(0, 0, Math.min(80, msg.config.width || 80), Math.min(60, msg.config.height || 60), msg.config.width > 0 && msg.config.width <= 1000, msg.requestId);
       ctx.postMessage(snap, [snap.kinds.buffer, snap.heat.buffer]);
       break;
     }
@@ -158,14 +173,23 @@ ctx.onmessage = (ev: MessageEvent<WorkerRequest>) => {
       const steps = Math.max(1, msg.count | 0);
       const tBefore = performance.now();
       let executed = 0;
+      let inputStatus: InputAck["status"] = "no_step";
+      let ackRawTicks = engine.rawTicks;
+      let ackResets = engine.resets;
       for (let i = 0; i < steps; i++) {
         if (engine.terminal !== null && engine.config.mode !== "endless_rerun") break;
         const before = engine.rawTicks;
         const priorResets = engine.resets;
         const fromReplay = replayIdx < replayQueue.length;
-        engine.step(fromReplay ? replayQueue[replayIdx] : msg.dir);
+        const outcome = engine.step(fromReplay ? replayQueue[replayIdx] : msg.dir);
         // Raw ticks are per episode and restart from zero on rerun.
         const advanced = engine.resets === priorResets ? engine.rawTicks - before : engine.rawTicks;
+        if (executed === 0 && advanced > 0) {
+          inputStatus = fromReplay && msg.dir !== undefined ? "replay"
+            : msg.dir !== undefined && outcome.dir !== msg.dir ? "rejected" : "applied";
+          ackRawTicks = engine.rawTicks;
+          ackResets = engine.resets;
+        }
         executed += advanced;
         if (fromReplay && advanced > 0) replayIdx++;
         // A terminal no-op (including a full-board rerun) must not spin.
@@ -174,13 +198,16 @@ ctx.onmessage = (ev: MessageEvent<WorkerRequest>) => {
         // of a single inherently expensive simulation step.
         if ((i & 63) === 63 && performance.now() - tBefore >= 35) break;
       }
+      if (msg.inputSeq !== undefined && Number.isSafeInteger(msg.inputSeq) && msg.inputSeq > 0) {
+        lastInputAck = { seq: msg.inputSeq, status: inputStatus, rawTicks: ackRawTicks, resets: ackResets };
+      }
       tpsWindowTicks += executed;
       refreshTps();
       break;
     }
 
     case "snapshot_request": {
-      const snap = buildSnapshot(msg.x0, msg.y0, msg.vw, msg.vh, msg.fullGrid);
+      const snap = buildSnapshot(msg.x0, msg.y0, msg.vw, msg.vh, msg.fullGrid, msg.requestId);
       ctx.postMessage(snap, [snap.kinds.buffer, snap.heat.buffer]);
       break;
     }
@@ -195,14 +222,15 @@ ctx.onmessage = (ev: MessageEvent<WorkerRequest>) => {
       try {
         engine.restoreCheckpoint(msg.ckpt);
       } catch (error) {
-        ctx.postMessage({ type: "ckpt_restore_error", message: error instanceof Error ? error.message : "Checkpoint restore failed" });
+        ctx.postMessage({ type: "ckpt_restore_error", requestId: msg.requestId, message: error instanceof Error ? error.message : "Checkpoint restore failed" });
         break;
       }
       replayQueue = [];
       replayIdx = 0;
+      lastInputAck = null;
       resetTps();
-      ctx.postMessage({ type: "ckpt_restored", config: engine.config, tick: engine.tick });
-      const snap = buildSnapshot(0, 0, Math.min(80, engine.config.width), Math.min(60, engine.config.height), true);
+      ctx.postMessage({ type: "ckpt_restored", requestId: msg.requestId, config: engine.config, tick: engine.tick });
+      const snap = buildSnapshot(0, 0, Math.min(80, engine.config.width), Math.min(60, engine.config.height), true, msg.requestId);
       ctx.postMessage(snap, [snap.kinds.buffer, snap.heat.buffer]);
       break;
     }
