@@ -91,7 +91,7 @@ try {
   // Observe actual WebGL calls without production instrumentation or synthetic
   // draw timing. Count only calls on the real grid canvas and 1M-byte planes.
   await send("Page.addScriptToEvaluateOnNewDocument",{source:`(() => {
-    const stats=globalThis.hgFrameProbe={draws:0,planeUploads:0,bytes:0,renderer:null,contexts:[],shaderErrors:[],
+    const stats=globalThis.hgFrameProbe={draws:0,planeUploads:0,bytes:0,renderer:null,contexts:[],shaderErrors:[],uniformLookups:0,
       heatProfiles:0,heatScanCells:0,heatEncodeMs:0,sparseHeatProfiles:0,avoidanceRows:[],phaseSamples:0,certCacheHits:0,staticCellsVerified:0,staticCertMs:0,certificateMs:0,telemetryMs:0,payloadMs:0,buildMs:0};
     const RealWorker=globalThis.Worker;
     globalThis.Worker=class extends RealWorker{
@@ -150,6 +150,11 @@ try {
         return result;
       };
     }
+    const originalUniform=proto.getUniformLocation;
+    proto.getUniformLocation=function(...args){
+      if(this.canvas?.id==="grid-canvas")stats.uniformLookups++;
+      return originalUniform.apply(this,args);
+    };
     const original=proto.drawArrays;
     proto.drawArrays=function(...args){
       const result=original.apply(this,args);
@@ -178,9 +183,12 @@ try {
   assert.ok(seconds>=1.4 && draws>0 && planes>=2 && planes%2===0);
   assert.notEqual(watchEnd.tick,watchStart.tick,"million-cell watch must actually advance ticks");
   assert.ok(planes/2<=draws,"upload at most one plane pair per actual draw");
+  assert.ok(watchStart.uniformLookups>0,"actual linked shader uniform lookups observed");
+  assert.equal(watchEnd.uniformLookups-watchStart.uniformLookups,0,"warm draws must reuse immutable linked-program uniform locations");
   assert.equal(watchEnd.bytes-watchStart.bytes,planes*1000000);
   const watchProfile={mode:"1000x1000 watch",seconds,renderer:watchEnd.renderer,draws,planeUploads:planes,
     uploadedTextureBytes:watchEnd.bytes-watchStart.bytes,avoidedDuplicatePairs:draws-planes/2,
+    coldUniformLookups:watchStart.uniformLookups,warmUniformLookups:watchEnd.uniformLookups-watchStart.uniformLookups,
     actualWebglDrawsPerSecond:draws/seconds,renderLoopFps:Number.parseFloat(watchHud.fps),
     freshSnapshotsPerSecond:Number.parseFloat(watchHud.fresh),tickStart:watchStart.tick,tickEnd:watchEnd.tick};
   assert.ok(Number.isFinite(watchProfile.freshSnapshotsPerSecond)&&watchProfile.freshSnapshotsPerSecond>0);
