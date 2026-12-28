@@ -42,6 +42,13 @@ pub enum Command {
         seed: u64,
         out: String,
     },
+    CanonicalRawCampaign {
+        width: u32,
+        height: u32,
+        seed: u64,
+        ticks: u64,
+        out: String,
+    },
     Bench {
         out: String,
         seed: u64,
@@ -196,6 +203,13 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
             height: parse_u32(&kv, "height", 1000)?,
             seed: parse_u64(&kv, "seed", 71)?,
             out: kv.get("out").cloned().unwrap_or_else(|| "evidence/canonical_full_fill.json".to_string()),
+        }),
+        "canonical-raw-campaign" => Ok(Command::CanonicalRawCampaign {
+            width: parse_u32(&kv, "width", 1000)?,
+            height: parse_u32(&kv, "height", 1000)?,
+            seed: parse_u64(&kv, "seed", 71)?,
+            ticks: parse_u64(&kv, "ticks", 100_000_000)?,
+            out: kv.get("out").cloned().unwrap_or_else(|| "evidence/canonical_raw_campaign.json".to_string()),
         }),
         "bench" => Ok(Command::Bench {
             out: kv
@@ -396,6 +410,7 @@ Usage:
   hamilton-grid canonical-index-bench [--width N] [--height N] [--queries N] [--seed S] [--out FILE]
   hamilton-grid canonical-window-check [--width N] [--height N] [--ticks N] [--seed S] [--out FILE]
   hamilton-grid canonical-full-fill [--width N] [--height N] [--seed S] [--out FILE]
+  hamilton-grid canonical-raw-campaign [--width N] [--height N] [--seed S] [--ticks N] [--out FILE]
   hamilton-grid bench [--out PATH] [--seed S]
   hamilton-grid soak [--duration-secs N] [--seed S] [--out-dir DIR]
   hamilton-grid acceptance [--out-dir DIR] [--soak-secs N]

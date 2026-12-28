@@ -303,3 +303,114 @@ mod tests{
         assert!(verify(5,5,71).is_err());
     }
 }
+
+#[derive(Debug)]
+struct RawCheckpoint {
+    tick: u64, len: usize, head: usize, tail: usize, food: Option<usize>,
+    turns: u64, draws: u64, rng: [u64; 4],
+}
+#[derive(Debug)]
+struct RawCampaign { checkpoints: Vec<RawCheckpoint>, raw: u64, events: u64, terminal: bool, elapsed: u128 }
+
+fn raw_campaign(w:u32,h:u32,seed:u64,requested:u64)->Result<RawCampaign,String>{
+    if !(4..=1000).contains(&w)||!(4..=1000).contains(&h)||(w%2==1&&h%2==1)
+        || !(1..=100_000_000).contains(&requested) {
+        return Err("canonical-raw-campaign requires dimensions 4..1000, one even, and 1..100000000 requested ticks".into());
+    }
+    let started=Instant::now();
+    let lit=Literal::new(w,h)?;
+    let n=lit.n();
+    let mut cfg=SimConfig::standard_board(w,h,seed);
+    cfg.spawn_rule=SpawnRule::CanonicalCombV1;
+    let mut raw=DenseSim::with_initial_body(cfg,&lit.cells[..3],lit.dirs[1],false).map_err(|e|e.to_string())?;
+    let mut m=Model::new(n,seed);
+    check_board(&raw,&m,&lit)?;
+    let mut checkpoints=Vec::new();
+    let milestones=[1_000_000,10_000_000,25_000_000,50_000_000,75_000_000,100_000_000];
+    while m.tick<requested && m.len<n {
+        let old_head=m.head;
+        let old_tail=m.tail;
+        let dir=lit.dirs[old_head];
+        let grow=m.food==Some((old_head+1)%n);
+        m.shift(&lit,1,grow)?;
+        let out=raw.step(dir);
+        let world=|rank:usize|GridPos::from_index(lit.cells[rank],w).to_world();
+        let expected_spawn=if grow {m.food.map(world)} else {None};
+        if out.tick!=m.tick || out.ate_food!=grow || out.ate_pickup
+            || out.dir!=dir || out.batch_steps!=1
+            || out.prev_head!=world(old_head) || out.next_head!=world(m.head)
+            || out.spawned_food!=expected_spawn || out.terminal!=raw.terminal
+            || out.vacated_tail!=(if grow {None}else{Some(world(old_tail))})
+            || raw.occ.kind(lit.cells[m.head])!=CellKind::Head
+            || raw.occ.kind(lit.cells[m.tail])!=CellKind::Tail
+            || (!grow && raw.occ.kind(lit.cells[old_tail])!=CellKind::Empty)
+            || raw.raw_ticks!=m.tick || raw.batched_ticks!=0 {
+            return Err(format!("physical trajectory mismatch at tick {}",m.tick));
+        }
+        check_dense(&raw,&m,&lit)?;
+        if milestones.contains(&m.tick)||m.tick==requested||m.len==n{
+            check_board(&raw,&m,&lit)?;
+            let cp=CheckpointData::from_dense(&raw);
+            let decoded=CheckpointData::decode_bytes(&cp.encode_bytes())?;
+            let restored=decoded.restore_dense(false)?;
+            if restored.snapshot()!=raw.snapshot(){return Err("raw trajectory checkpoint mismatch".into());}
+            raw=restored;
+            check_board(&raw,&m,&lit)?;
+            checkpoints.push(RawCheckpoint{tick:m.tick,len:m.len,head:m.head,tail:m.tail,
+                food:m.food,turns:m.turns,draws:m.rng.draws,rng:m.rng.words});
+        }
+    }
+    if raw.raw_ticks!=m.tick || raw.batched_ticks!=0 || checkpoints.is_empty(){
+        return Err("raw campaign denominator mismatch".into());
+    }
+    Ok(RawCampaign{checkpoints,raw:raw.raw_ticks,events:raw.foods_eaten,
+        terminal:raw.terminal==Some(TerminalReason::VictoryFullBoard),elapsed:started.elapsed().as_nanos()})
+}
+
+pub fn run_raw(w:u32,h:u32,seed:u64,ticks:u64,out:&Path)->Result<(),String>{
+    let c=raw_campaign(w,h,seed,ticks)?;
+    let checkpoints=c.checkpoints.iter().map(|p|json_obj(vec![
+        ("physical_tick",dec(p.tick)),("length",dec(p.len)),("head_rank",dec(p.head)),("tail_rank",dec(p.tail)),
+        ("food_rank",p.food.map(dec).unwrap_or(JsonValue::Null)),("turns",dec(p.turns)),
+        ("independent_rng_draws",dec(p.draws)),("rng_words_hex",JsonValue::Array(p.rng.iter().map(|x|JsonValue::String(format!("{x:016x}"))).collect())),
+    ])).collect();
+    let report=json_obj(vec![
+        ("format",JsonValue::String("canonical_raw_campaign_v1".into())),
+        ("scope",JsonValue::String("actual native physical steps from seed; all step outputs and model state independently checked; no batch ticks".into())),
+        ("width",dec(w)),("height",dec(h)),("seed_decimal",dec(seed)),("requested_raw_ticks",dec(ticks)),
+        ("independently_simulated_raw_ticks",dec(c.raw)),("batched_ticks",dec(0)),
+        ("food_events",dec(c.events)),("full_board_victory",JsonValue::Bool(c.terminal)),
+        ("wall_elapsed_ns",dec(c.elapsed)),("checkpoint_roundtrips",dec(c.checkpoints.len())),
+        ("checkpoints",JsonValue::Array(checkpoints)),
+    ]);
+    write_atomic_bytes(out,report.to_pretty_string().as_bytes())
+}
+
+#[cfg(test)]
+mod raw_campaign_tests{
+    use super::*;
+    use std::io::Write;
+    #[test]
+    #[cfg_attr(debug_assertions, ignore = "100M raw steps are exercised by release-mode CI")]
+    fn actual_100_million_raw_steps_match_predeclared_seed71_trajectory(){
+        let c=raw_campaign(1000,1000,71,100_000_000).unwrap();
+        assert_eq!((c.raw,c.events,c.terminal),(100_000_000,204,false));
+        assert_eq!(c.checkpoints.iter().map(|p|(p.tick,p.len,p.head,p.tail,p.food,p.turns,p.draws)).collect::<Vec<_>>(),
+            vec![(1_000_000,5,2,999998,Some(151853),2000,3),
+                (10_000_000,21,2,999982,Some(11696),20000,19),
+                (25_000_000,52,2,999951,Some(465703),50000,50),
+                (50_000_000,97,2,999906,Some(560973),100000,95),
+                (75_000_000,152,2,999851,Some(126079),150000,150),
+                (100_000_000,207,2,999796,Some(263018),200000,205)]);
+        assert_eq!(c.checkpoints.last().unwrap().rng,[0xcc5dd8459bae8400,0xb651bb60aaf76110,0x8d12a35a5308ff38,0x32e8dc61c5b6bb0f]);
+        writeln!(std::io::stdout(),"canonical-raw-campaign 1000x1000 seed=71 actual_raw_ticks={} batch_ticks=0 food_events={} checkpoint_roundtrips={} elapsed_ns={}",
+            c.raw,c.events,c.checkpoints.len(),c.elapsed).unwrap();
+    }
+    #[test]
+    fn raw_campaign_stops_at_real_victory_without_overclaiming_requested_ticks(){
+        let c=raw_campaign(4,4,71,10000).unwrap();
+        assert!(c.terminal);assert_eq!(c.events,13);assert!(c.raw<10000);
+        assert_eq!(c.checkpoints.last().unwrap().len,16);
+        assert!(raw_campaign(4,4,71,0).is_err());
+    }
+}
