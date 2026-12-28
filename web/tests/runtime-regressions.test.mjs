@@ -414,3 +414,58 @@ test("certified browser perimeter avoids all tokens and survives checkpoint rest
   e.restoreCheckpoint(bad);
   assert.equal(e.certificateInfo().avoidance.valid,false);
 });
+
+
+test("worker certifies each immutable cycle lifecycle once, but revalidates avoidance", async () => {
+  const { CycleTable } = await import("../dist/sim/cycle.js");
+  const original = CycleTable.prototype.verifyCertificate;
+  let calls=0;
+  CycleTable.prototype.verifyCertificate=function(){calls++;return original.call(this);};
+  const messages=[];
+  globalThis.self={onmessage:null,postMessage: message=>messages.push(message)};
+  try {
+    await import("../dist/sim/worker.js?certificate-lifecycle");
+    const send=data=>globalThis.self.onmessage({data});
+    const snap=(full=true)=>{send({type:"snapshot_request",x0:0,y0:0,vw:32,vh:32,fullGrid:full});return messages.at(-1);};
+    const cfg={...defaultConfig1000(),width:32,height:32,mode:"total_token_avoid",policy:"token_avoid_certified",
+      initialLength:10,growthPerFood:0,nonGrowthPickupCount:0,hazardTokenCount:28};
+    send({type:"init",config:cfg});
+    const initial=messages.at(-1);
+    const digest=initial.cert.digestHex;
+    assert.equal(calls,1);
+    for(let i=0;i<10;i++){
+      send({type:"step",count:5});
+      const row=snap(i%2===0);
+      assert.equal(row.cert.digestHex,digest);
+      assert.equal(row.cert.avoidance.valid,true);
+    }
+    assert.equal(calls,1,"static million-cell-style verification must not repeat on every snapshot");
+    send({type:"export_ckpt"});
+    const saved=messages.at(-1).ckpt,freeIndex=saved.freePoolCells.indexOf(15);
+    // Use a free perimeter cell, even if cell 15 is now part of the body.
+    const ringFree=saved.freePoolCells.findIndex(c=>c%32===0||c%32===31||c<32||c>=31*32);
+    assert.ok(ringFree>=0);
+    const index=freeIndex>=0?freeIndex:ringFree;
+    [saved.hazards[0],saved.freePoolCells[index]]=[saved.freePoolCells[index],saved.hazards[0]];
+    send({type:"restore_ckpt",ckpt:saved});
+    const restored=messages.at(-1);
+    assert.equal(restored.type,"snapshot");
+    assert.equal(calls,2,"restored cycle is independently rechecked");
+    assert.equal(restored.cert.digestHex,digest);
+    assert.equal(restored.cert.avoidance.valid,false,"dynamic invalid state cannot inherit the prior certificate");
+    send({type:"set_policy",policy:"manual"});
+    assert.equal(snap().cert.avoidance,undefined);
+    assert.equal(calls,2);
+    send({type:"init",config:{...cfg,width:9,height:7,initialLength:6}});
+    assert.equal(messages.at(-1).cert.valid,false,"odd bounded board must not inherit previous full cycle");
+    assert.equal(calls,2);
+    // Public independent verification is not memoized; it detects mutation.
+    const direct=CycleTable.build(8,8,false,"comb_horizontal");
+    assert.equal(direct.verifyCertificate().valid,true);
+    direct.cycle[1]=direct.cycle[0];
+    assert.equal(direct.verifyCertificate().valid,false);
+  } finally {
+    CycleTable.prototype.verifyCertificate=original;
+    delete globalThis.self;
+  }
+});
