@@ -3,6 +3,7 @@ mod adversarial_suite_cmd;
 mod analyze_cmd;
 mod bench;
 mod campaign;
+mod canonical_check;
 mod cli;
 mod cycle_test;
 mod docs_sync;
@@ -70,6 +71,8 @@ fn main() -> ExitCode {
             )
             .map(|_| ())
         }
+        Command::CanonicalCheck { width, height, seed, max_ticks, out } =>
+            canonical_check::run(width, height, seed, max_ticks, Path::new(&out)),
         Command::Bench { out, seed } => bench::run_bench(Path::new(&out), seed).map(|_| ()),
         Command::Soak {
             duration_secs,
