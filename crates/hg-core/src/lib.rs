@@ -348,8 +348,8 @@ mod tests {
         for step in 0..512 {
             let head = cycle[(2+step) % cycle.len()];
             let next = cycle[(3+step) % cycle.len()];
-            let dir = GridPos::from_index(head, 4).direction_to(
-                GridPos::from_index(next, 4), 4, 4, TopologyKind::BoundedWall).unwrap();
+            let dir = GridPos::from_index(head, 4).to_world().direction_to(
+                GridPos::from_index(next, 4).to_world(), 4, 4, TopologyKind::BoundedWall).unwrap();
             let out = audit.audit_step(&mut sim, dir).unwrap();
             assert_eq!(out.terminal, None);
             assert_eq!(sim.body.len(), 3);
