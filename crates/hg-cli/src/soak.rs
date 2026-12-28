@@ -8,7 +8,7 @@ use hg_cycle::{
     build_certified_perimeter_avoid_sim, choose_certified_shortcut_dir,
     CyclePattern, CycleTable, ShortcutConfig,
 };
-use hg_replay::{json_obj, write_atomic_bytes, CheckpointData, JsonValue};
+use hg_replay::{json_obj, sha256_hex, write_atomic_bytes, CheckpointData, JsonValue};
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -17,8 +17,20 @@ pub fn run_soak(
     seed: u64,
     out_dir: &Path,
 ) -> Result<JsonValue, String> {
+    if duration_secs==0 || duration_secs>120_000 {
+        return Err("soak duration must be 1..120000 seconds".into());
+    }
     std::fs::create_dir_all(out_dir)
         .map_err(|e| format!("cannot create {}: {}", out_dir.display(), e))?;
+    // Never overwrite an interrupted observation or its completed evidence.
+    // A fresh run needs a new output directory, not a resume or stitched clock.
+    for name in ["soak_progress.json","soak_report.json","heartbeats",
+                 "collection_latest.hgckpt","token_avoid_latest.hgckpt"] {
+        if out_dir.join(name).exists() {
+            return Err(format!("existing soak evidence {name}; choose a fresh output directory"));
+        }
+    }
+    std::fs::create_dir(out_dir.join("heartbeats")).map_err(|e|e.to_string())?;
 
     // Variant A: Certified EndlessNoGrowth collection (fixed length 24 on 64x64)
     let cycle_col = CycleTable::build(64, 64, false, CyclePattern::CombHorizontal)
@@ -40,7 +52,8 @@ pub fn run_soak(
     // Start the observer clocks only after both variants are ready to step.
     let wall_start_utc = unix_epoch_secs_f64();
     let mono_start = Instant::now();
-    let target_dur = Duration::from_secs(duration_secs.max(1));
+    let target_dur = Duration::from_secs(duration_secs);
+    write_progress(out_dir,duration_secs,seed,wall_start_utc,0.0,wall_start_utc,0,0,0,None)?;
     let mut deaths_collection = 0u64;
     let mut deaths_avoid = 0u64;
     let mut resets_collection = 0u64;
@@ -107,30 +120,38 @@ pub fn run_soak(
         if Instant::now() >= next_heartbeat {
             let elapsed_s = mono_start.elapsed().as_secs_f64();
             let utc_s = unix_epoch_secs_f64();
-            // Atomic resume checkpoints
-            write_atomic_bytes(
-                &out_dir.join("collection_latest.hgckpt"),
-                &CheckpointData::from_dense(&sim_col).encode_bytes(),
-            )?;
-            write_atomic_bytes(
-                &out_dir.join("token_avoid_latest.hgckpt"),
-                &CheckpointData::from_dense(&sim_avoid).encode_bytes(),
-            )?;
-
-            if heartbeats.len() < 2000 {
-                heartbeats.push(json_obj(vec![
-                    ("monotonic_elapsed_secs", JsonValue::Number(elapsed_s)),
-                    ("observer_utc_secs", JsonValue::Number(utc_s)),
-                    ("collection_ticks", JsonValue::Number(sim_col.tick as f64)),
-                    ("collection_oracle_steps", JsonValue::Number(collection_audit.steps_audited as f64)),
-                    ("collection_foods", JsonValue::Number(sim_col.foods_eaten as f64)),
-                    ("collection_pickups", JsonValue::Number(sim_col.pickups_eaten as f64)),
-                    ("collection_deaths", JsonValue::Number(deaths_collection as f64)),
-                    ("avoid_ticks", JsonValue::Number(sim_avoid.tick as f64)),
-                    ("avoid_oracle_steps", JsonValue::Number(avoidance_audit.steps_audited as f64)),
-                    ("avoid_deaths", JsonValue::Number(deaths_avoid as f64)),
-                ]));
-            }
+            // Keep each checkpoint pair, plus a small atomic progress marker.
+            // The latest copies remain useful for inspection but never imply
+            // that a restarted process can resume an uninterrupted wall clock.
+            let number=heartbeats.len()+1;
+            let col=CheckpointData::from_dense(&sim_col).encode_bytes();
+            let av=CheckpointData::from_dense(&sim_avoid).encode_bytes();
+            let hb_dir=out_dir.join("heartbeats");
+            write_atomic_bytes(&hb_dir.join(format!("{number:04}-collection.hgckpt")),&col)?;
+            write_atomic_bytes(&hb_dir.join(format!("{number:04}-avoidance.hgckpt")),&av)?;
+            write_atomic_bytes(&out_dir.join("collection_latest.hgckpt"),&col)?;
+            write_atomic_bytes(&out_dir.join("token_avoid_latest.hgckpt"),&av)?;
+            let heartbeat=json_obj(vec![
+                ("sequence",JsonValue::Number(number as f64)),
+                ("monotonic_elapsed_secs", JsonValue::Number(elapsed_s)),
+                ("observer_utc_secs", JsonValue::Number(utc_s)),
+                ("collection_ticks", JsonValue::Number(sim_col.tick as f64)),
+                ("collection_oracle_steps", JsonValue::Number(collection_audit.steps_audited as f64)),
+                ("collection_foods", JsonValue::Number(sim_col.foods_eaten as f64)),
+                ("collection_pickups", JsonValue::Number(sim_col.pickups_eaten as f64)),
+                ("collection_deaths", JsonValue::Number(deaths_collection as f64)),
+                ("collection_resets", JsonValue::Number(resets_collection as f64)),
+                ("collection_checkpoint_sha256",JsonValue::String(sha256_hex(&col))),
+                ("avoid_ticks", JsonValue::Number(sim_avoid.tick as f64)),
+                ("avoid_oracle_steps", JsonValue::Number(avoidance_audit.steps_audited as f64)),
+                ("avoid_deaths", JsonValue::Number(deaths_avoid as f64)),
+                ("avoid_resets", JsonValue::Number(resets_avoid as f64)),
+                ("avoid_checkpoint_sha256",JsonValue::String(sha256_hex(&av))),
+            ]);
+            write_atomic_bytes(&hb_dir.join(format!("{number:04}.json")),heartbeat.to_pretty_string().as_bytes())?;
+            heartbeats.push(heartbeat);
+            write_progress(out_dir,duration_secs,seed,wall_start_utc,elapsed_s,utc_s,number,
+                sim_col.tick,sim_avoid.tick,None)?;
             next_heartbeat += heartbeat_interval;
         }
     }
@@ -145,18 +166,32 @@ pub fn run_soak(
         && collection_audit.steps_audited == sim_col.tick
         && sim_avoid.tick > 0
         && avoidance_audit.steps_audited == sim_avoid.tick;
-    let full_24h_satisfied = full_24h_gate(duration_secs, elapsed_secs, deaths_collection, deaths_avoid, pilot_passed);
+    let mut previous=0.0_f64;
+    let mut max_gap=0.0_f64;
+    for heartbeat in &heartbeats {
+        let at=heartbeat.get("monotonic_elapsed_secs").and_then(JsonValue::as_f64).unwrap_or(0.0);
+        max_gap=max_gap.max(at-previous);
+        previous=at;
+    }
+    max_gap=max_gap.max(elapsed_secs-previous);
+    let full_24h_satisfied = full_24h_gate(duration_secs, elapsed_secs, deaths_collection, deaths_avoid, pilot_passed)
+        && (wall_end_utc-wall_start_utc-elapsed_secs).abs()<=2.0
+        && heartbeats.len() >= (duration_secs/60).saturating_sub(1) as usize
+        && max_gap<=65.0 && (sim_col.foods_eaten>0 || sim_col.pickups_eaten>0);
 
-    write_atomic_bytes(
-        &out_dir.join("collection_latest.hgckpt"),
-        &CheckpointData::from_dense(&sim_col).encode_bytes(),
-    )?;
-    write_atomic_bytes(
-        &out_dir.join("token_avoid_latest.hgckpt"),
-        &CheckpointData::from_dense(&sim_avoid).encode_bytes(),
-    )?;
+    let final_col=CheckpointData::from_dense(&sim_col).encode_bytes();
+    let final_av=CheckpointData::from_dense(&sim_avoid).encode_bytes();
+    write_atomic_bytes(&out_dir.join("collection_latest.hgckpt"),&final_col)?;
+    write_atomic_bytes(&out_dir.join("token_avoid_latest.hgckpt"),&final_av)?;
+    let col_hash=sha256_hex(&final_col);
+    let av_hash=sha256_hex(&final_av);
+    let heartbeat_count=heartbeats.len();
 
     let report = json_obj(vec![
+        ("soak_evidence_version",JsonValue::Number(2.0)),
+        ("seed_decimal",JsonValue::String(seed.to_string())),
+        ("collection_checkpoint_sha256",JsonValue::String(col_hash.clone())),
+        ("avoid_checkpoint_sha256",JsonValue::String(av_hash.clone())),
         ("requested_duration_secs", JsonValue::Number(duration_secs as f64)),
         ("observed_monotonic_secs", JsonValue::Number(elapsed_secs)),
         ("observer_start_utc_secs", JsonValue::Number(wall_start_utc)),
@@ -197,6 +232,10 @@ pub fn run_soak(
         report.to_pretty_string().as_bytes(),
     )?;
 
+    // Complete only after the final report and both checkpoint bytes exist.
+    write_progress(out_dir,duration_secs,seed,wall_start_utc,elapsed_secs,wall_end_utc,
+        heartbeat_count,sim_col.tick,sim_avoid.tick,Some((col_hash,av_hash)))?;
+
     println!(
         "soak: observed={:.2}s (requested={}s), col_ticks={} (deaths={}), avoid_ticks={} (deaths={}), 24h_gate={}",
         elapsed_secs,
@@ -208,6 +247,29 @@ pub fn run_soak(
         full_24h_satisfied
     );
     Ok(report)
+}
+
+// The marker is small, atomic and useful even after an interrupted process.
+// A running marker is never a completed gate or a restart token.
+fn write_progress(out_dir:&Path,requested:u64,seed:u64,start:f64,elapsed:f64,utc:f64,count:usize,
+    collection:u64,avoidance:u64,final_hashes:Option<(String,String)>)->Result<(),String>{
+    let complete=final_hashes.is_some();
+    let (col_hash,av_hash)=final_hashes.map(|(a,b)|(JsonValue::String(a),JsonValue::String(b)))
+        .unwrap_or((JsonValue::Null,JsonValue::Null));
+    let progress=json_obj(vec![
+        ("format",JsonValue::String("hamilton-grid-soak-progress-v2".into())),
+        ("status",JsonValue::String((if complete{"complete"}else{"running"}).into())),
+        ("seed_decimal",JsonValue::String(seed.to_string())),
+        ("requested_duration_secs",JsonValue::Number(requested as f64)),
+        ("observer_start_utc_secs",JsonValue::Number(start)),
+        ("last_monotonic_secs",JsonValue::Number(elapsed)),
+        ("last_observer_utc_secs",JsonValue::Number(utc)),
+        ("heartbeat_count",JsonValue::Number(count as f64)),
+        ("collection_ticks",JsonValue::Number(collection as f64)),
+        ("avoid_ticks",JsonValue::Number(avoidance as f64)),
+        ("collection_checkpoint_sha256",col_hash),("avoid_checkpoint_sha256",av_hash),
+    ]);
+    write_atomic_bytes(&out_dir.join("soak_progress.json"),progress.to_pretty_string().as_bytes())
 }
 
 fn unix_epoch_secs_f64() -> f64 {
@@ -286,8 +348,32 @@ mod tests {
         }
         write_atomic_bytes(&path.join("soak_report.json"),altered.to_pretty_string().as_bytes()).unwrap();
         let invalid=audit_soak_directory(&path);
-        std::fs::remove_dir_all(&path).unwrap();
         assert!(!invalid.passed,"plausible but false heartbeat progress should not pass");
+        // Alter both JSON records, leaving the genuine referenced checkpoint.
+        // This must fail semantic reconciliation, not merely report equality.
+        let hb=&altered.get("heartbeats").unwrap().as_arr().unwrap()[0];
+        write_atomic_bytes(&path.join("heartbeats/0001.json"),hb.to_pretty_string().as_bytes()).unwrap();
+        let invalid=audit_soak_directory(&path);
+        assert!(!invalid.passed && invalid.reason.contains("reported ticks"),"{}",invalid.reason);
+        let original=&report.get("heartbeats").unwrap().as_arr().unwrap()[0];
+        write_atomic_bytes(&path.join("heartbeats/0001.json"),original.to_pretty_string().as_bytes()).unwrap();
+        write_atomic_bytes(&path.join("soak_report.json"),report.to_pretty_string().as_bytes()).unwrap();
+        assert!(audit_soak_directory(&path).passed);
+        assert!(run_soak(1,20261213,&path).is_err(),"do not overwrite a prior observation");
+        let cp_path=path.join("heartbeats/0001-collection.hgckpt");
+        let cp=std::fs::read(&cp_path).unwrap();
+        std::fs::copy(path.join("heartbeats/0001-avoidance.hgckpt"),&cp_path).unwrap();
+        assert!(!audit_soak_directory(&path).passed,"incorrect checkpoint hash");
+        write_atomic_bytes(&cp_path,&cp).unwrap();
+        let marker=path.join("soak_progress.json");
+        let marker_bytes=std::fs::read(&marker).unwrap();
+        let mut progress=JsonValue::parse(std::str::from_utf8(&marker_bytes).unwrap()).unwrap();
+        progress.as_obj_mut().unwrap().insert("status".into(),JsonValue::String("running".into()));
+        write_atomic_bytes(&marker,progress.to_pretty_string().as_bytes()).unwrap();
+        assert!(!audit_soak_directory(&path).passed,"incomplete marker cannot qualify");
+        write_atomic_bytes(&marker,&marker_bytes).unwrap();
+        assert!(audit_soak_directory(&path).passed);
+        std::fs::remove_dir_all(&path).unwrap();
     }
 
     #[test]
