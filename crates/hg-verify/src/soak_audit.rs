@@ -70,9 +70,30 @@ fn check_variant(dir: &Path, variant: &JsonValue, collection: bool) -> Result<()
             || counter(variant,"pickups_eaten") != Some(cp.pickups_eaten) {
             return Err("collection checkpoint counters disagree".into());
         }
-    } else if counter(variant,"hazard_tokens") != Some(cp.hazards.len() as u64)
-        || cp.hazards.is_empty() || cp.food.is_some() || cp.foods_eaten != 0 {
-        return Err("avoidance checkpoint hazard or food evidence disagrees".into());
+    } else {
+        if counter(variant,"oracle_steps") != Some(ticks)
+            || counter(variant,"hazard_tokens") != Some(cp.hazards.len() as u64)
+            || counter(variant,"safe_perimeter_cells") != Some(252)
+            || cp.hazards.is_empty() || cp.food.is_some() || cp.foods_eaten != 0
+            || !cp.pickups.is_empty() || cp.pickups_eaten != 0 || cp.score != 0
+        {
+            return Err("avoidance checkpoint hazard, route or event evidence disagrees".into());
+        }
+        // Reconstruct the clockwise perimeter directly from known board
+        // coordinates, not from the producer's route certificate.
+        let mut perimeter = Vec::new();
+        for x in 0..64 { perimeter.push(hg_core::WorldPos::new(x,0)); }
+        for y in 1..64 { perimeter.push(hg_core::WorldPos::new(63,y)); }
+        for x in (0..63).rev() { perimeter.push(hg_core::WorldPos::new(x,63)); }
+        for y in (1..63).rev() { perimeter.push(hg_core::WorldPos::new(0,y)); }
+        if cp.hazards.iter().chain(cp.obstacles.iter()).any(|p|perimeter.contains(p)) {
+            return Err("avoidance perimeter intersects a blocked cell".into());
+        }
+        let tail = cp.body_tail_to_head.first().and_then(|p|perimeter.iter().position(|q|q==p))
+            .ok_or("avoidance checkpoint tail not on perimeter")?;
+        if cp.body_tail_to_head.iter().enumerate().any(|(i,p)| *p != perimeter[(tail+i)%perimeter.len()]) {
+            return Err("avoidance body is not on contiguous clockwise perimeter".into());
+        }
     }
     // Validate spatial coordinates before operating on dense arrays.
     let valid = |p: &hg_core::WorldPos| p.x >= 0 && p.x < 64 && p.y >= 0 && p.y < 64;
@@ -144,6 +165,7 @@ pub fn audit_soak_directory(soak_dir: &Path) -> SoakAuditResult {
             let food = counter(hb,"collection_foods").ok_or("missing heartbeat food counter")?;
             let pickups = counter(hb,"collection_pickups").ok_or("missing heartbeat pickup counter")?;
             if counter(hb,"collection_oracle_steps") != Some(c)
+                || counter(hb,"avoid_oracle_steps") != Some(a)
                 || m <= prev_m || u <= prev_u || m > elapsed || u > end || (u-start-m).abs() > 2.0
                 || c <= prev_col || a <= prev_av || c > col_ticks || a > av_ticks
                 || food < prev_food || pickups < prev_pickup || food > col_foods || pickups > col_pickups

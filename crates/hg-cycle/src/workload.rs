@@ -8,8 +8,9 @@ use hg_core::{
 
 /// Constructs a certified `TotalTokenAvoid` simulation on an even-by-even grid (`W >= 8, H >= 8`)
 /// where all hazard tokens are placed at well-separated interior coordinates (`>= 2` cells from
-/// borders and `>= 4` Manhattan spacing), guaranteeing a viable forward cycle-shortcut bypass
-/// around every token with zero deaths forever.
+/// borders and `>= 4` Manhattan spacing), providing interior hazard separation for the dynamic bypass policy.
+/// The dynamic policy is not itself a closed-route proof; use the separate
+/// certified perimeter builder for an indefinite zero-contact route.
 pub fn build_certified_token_avoid_sim(
     width: u32,
     height: u32,
@@ -26,6 +27,13 @@ pub fn build_certified_token_avoid_sim(
     let mut sim = DenseSim::with_initial_body(cfg, &init_body, init_dir, true)
         .map_err(|e| format!("{}", e))?;
 
+    place_certified_interior_hazards(&mut sim, max_tokens, seed);
+    Ok((sim, cycle))
+}
+
+pub(crate) fn place_certified_interior_hazards(sim: &mut DenseSim, max_tokens: u32, seed: u64) {
+    let width = sim.config.width;
+    let height = sim.config.height;
     let mut candidates = Vec::new();
     for y in (2..height.saturating_sub(2)).step_by(4) {
         for x in (2..width.saturating_sub(2)).step_by(4) {
@@ -46,7 +54,7 @@ pub fn build_certified_token_avoid_sim(
         sim.occ.place_item(cell, CellKind::Hazard);
         sim.hazard_cells.push(cell);
     }
-    Ok((sim, cycle))
+
 }
 
 #[derive(Debug, Clone)]
