@@ -616,3 +616,30 @@ test("minimap retains the immutable raster only while the viewport rectangle cha
   assert.equal(images.at(-1).length,5*3*4);
   assert.ok(reads>beforeResize);
 });
+
+test("million-cell minimap reuses sampled raster over ten warm viewport redraws", async () => {
+  const {MacroMinimap}=await import("../dist/render/mipmap_renderer.js");
+  const {THEMES}=await import("../dist/render/palette.js");
+  let reads=0,images=0,strokes=0;
+  const counted=values=>new Proxy(values,{get(target,key){
+    if(typeof key==="string"&&/^[0-9]+$/.test(key))reads++;
+    return target[key];
+  }});
+  const kinds=counted(new Uint8Array(1000000));
+  const heat=counted(new Uint8Array(1000000));
+  const ctx={
+    createImageData:(width,height)=>({width,height,data:new Uint8ClampedArray(width*height*4)}),
+    putImageData:()=>{images++;},strokeRect:()=>{strokes++;},
+  };
+  const m=new MacroMinimap({width:240,height:240,getContext:()=>ctx});
+  const render=offset=>m.render(1000,1000,0,0,1000,1000,kinds,heat,
+    offset,offset,offset+100,offset+100,true,THEMES.obsidian,18);
+  render(0);
+  const cold=reads;
+  assert.ok(cold>100000);
+  for(let i=1;i<=10;i++)render(i);
+  assert.equal(reads,cold);
+  assert.equal(images,11);
+  assert.equal(strokes,11);
+  console.log("Minimap sampled-plane reads: "+cold+" cold, "+(reads-cold)+" across ten warm redraws; 11 viewport strokes");
+});

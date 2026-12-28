@@ -52,3 +52,17 @@ Hamilton Grid produces deterministic results across platforms given identical ve
 ```bash
 ./target/release/hamilton-grid soak --duration-secs 86400 --seed 20261213 --out-dir evidence/soak_24h
 ```
+
+## Browser Render Phase Profile (G5)
+
+Use Node 22 and Chrome (set `CHROME_BIN` if it is not installed as `google-chrome`):
+
+```bash
+npx --yes -p typescript tsc -p web/tsconfig.json
+node --test web/tests/runtime-regressions.test.mjs
+node web/tests/controller-browser.test.mjs
+```
+
+The latter launches an isolated headless Chrome using ANGLE SwiftShader and observes a real 1000 by 1000 watch interval. Its JSON reports actual draw calls and new snapshots separately. The worker build time ends before posting, while the epoch-referenced post-to-receive sample includes worker handoff, queueing and main-thread dispatch. The texture upload and drawArrays fields are CPU-side WebGL call durations, not GPU completion or physical display latency. The raw plane bytes represent the two transferable texture planes, not all message metadata. The manual-input sample additionally waits for a matching acknowledged rendered snapshot, and the separate small-board perimeter run checks observed raw ticks and zero contacts, deaths and resets. Neither is an uninterrupted 24-hour soak.
+
+Warm draws reuse linked shader uniform locations. Untagged snapshots must not reuse mutable minimap data; accepted immutable tagged snapshots can reuse the minimap base raster while its viewport rectangle is redrawn. The regression suite covers changed theme, heat visibility, identity and canvas dimensions.
