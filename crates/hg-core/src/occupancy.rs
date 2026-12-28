@@ -379,6 +379,7 @@ pub struct DenseOccupancy {
     pub free_pool: SwapFreePool,
     pub heatmap: Vec<u32>,
     pub track_heatmap: bool,
+    canonical_free: Option<crate::comb_spawn::CombFreeIndex>,
 }
 
 impl DenseOccupancy {
@@ -398,7 +399,33 @@ impl DenseOccupancy {
             free_pool: SwapFreePool::new(total),
             heatmap,
             track_heatmap,
+            canonical_free: None,
         }
+    }
+
+    /// Attach only to a freshly initialized, validated canonical board.
+    pub(crate) fn enable_canonical_free_index(&mut self) {
+        if crate::comb_spawn::canonical_comb_rank(self.width, self.height, 0).is_some() {
+            debug_assert_eq!(self.free_pool.free_count(), self.total_cells());
+            self.canonical_free = Some(crate::comb_spawn::CombFreeIndex::new(self.total_cells()));
+        }
+    }
+
+    #[inline]
+    fn update_canonical_free(&mut self, cell: u32, free: bool) {
+        if let Some(index) = &mut self.canonical_free {
+            let rank = crate::comb_spawn::canonical_comb_rank(self.width, self.height, cell)
+                .expect("validated canonical board cell");
+            index.set_free(rank, free);
+        }
+    }
+
+    pub(crate) fn canonical_free_after(&self, head_rank: u32, ordinal: u32) -> Option<u32> {
+        let index = self.canonical_free.as_ref()?;
+        if index.free_count() != self.free_pool.free_count() { return None; }
+        let rank = index.select_after(head_rank, ordinal)?;
+        let cell = crate::comb_spawn::canonical_comb_cell(self.width, self.height, rank)?;
+        (self.kind(cell) == CellKind::Empty).then_some(cell)
     }
 
     #[inline(always)]
@@ -431,6 +458,7 @@ impl DenseOccupancy {
         self.kinds[cell as usize] = kind as u8;
         self.occupied.set(cell);
         self.free_pool.remove(cell);
+        self.update_canonical_free(cell, false);
         if self.track_heatmap && kind == CellKind::Head {
             let h = &mut self.heatmap[cell as usize];
             *h = h.saturating_add(1);
@@ -447,6 +475,7 @@ impl DenseOccupancy {
         self.kinds[cell as usize] = CellKind::Empty as u8;
         self.occupied.clear(cell);
         self.free_pool.insert(cell);
+        self.update_canonical_free(cell, true);
     }
 
     #[inline(always)]
@@ -456,6 +485,7 @@ impl DenseOccupancy {
             self.obstacles.set(cell);
         }
         self.free_pool.remove(cell);
+        self.update_canonical_free(cell, false);
     }
 
     #[inline(always)]
@@ -463,6 +493,7 @@ impl DenseOccupancy {
         self.kinds[cell as usize] = CellKind::Empty as u8;
         self.obstacles.clear(cell);
         self.free_pool.insert(cell);
+        self.update_canonical_free(cell, true);
     }
 
     pub fn memory_accounting(&self) -> MemoryAccounting {
@@ -471,7 +502,8 @@ impl DenseOccupancy {
                 + self.occupied.byte_size()
                 + self.obstacles.byte_size(),
             body_ring_bytes: 0,
-            free_pool_bytes: self.free_pool.byte_size(),
+            free_pool_bytes: self.free_pool.byte_size()
+                + self.canonical_free.as_ref().map_or(0, |index| index.byte_size()),
             heatmap_bytes: self.heatmap.len() * std::mem::size_of::<u32>(),
             cycle_aux_bytes: 0,
             sparse_chunk_bytes: 0,
