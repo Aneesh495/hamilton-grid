@@ -8,7 +8,7 @@
     "build": "tsc -p tsconfig.json",
     "check": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && node --test tests/runtime-regressions.test.mjs",
-    "test:browser": "npm run build && node tests/worker-browser.test.mjs"
+    "test:browser": "npm run build && node tests/controller-browser.test.mjs"
   },
   "devDependencies": {
     "typescript": "^5.7.0"

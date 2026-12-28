@@ -69,5 +69,8 @@ jobs:
       - name: Execute compiled browser worker and controller regression tests
         run: node --test web/tests/runtime-regressions.test.mjs
 
+      - name: Exercise actual browser rendering and input acknowledgement
+        run: node web/tests/controller-browser.test.mjs
+
       - name: Enforce documentation formatting and prose policy
         run: python3 scripts/lint_docs.py
