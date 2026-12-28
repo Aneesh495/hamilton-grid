@@ -20,10 +20,6 @@ pub fn run_soak(
     std::fs::create_dir_all(out_dir)
         .map_err(|e| format!("cannot create {}: {}", out_dir.display(), e))?;
 
-    let wall_start_utc = unix_epoch_secs_f64();
-    let mono_start = Instant::now();
-    let target_dur = Duration::from_secs(duration_secs.max(1));
-
     // Variant A: Certified EndlessNoGrowth collection (fixed length 24 on 64x64)
     let cycle_col = CycleTable::build(64, 64, false, CyclePattern::CombHorizontal)
         .map_err(|e| format!("{}", e))?;
@@ -39,6 +35,10 @@ pub fn run_soak(
     // Variant B: Certified TotalTokenAvoid zero-contact avoidance (fixed length 16 on 64x64 with 120 tokens)
     let (mut sim_avoid, cycle_avoid) = build_certified_token_avoid_sim(64, 64, 16, 120, seed + 1)?;
 
+    // Start the observer clocks only after both variants are ready to step.
+    let wall_start_utc = unix_epoch_secs_f64();
+    let mono_start = Instant::now();
+    let target_dur = Duration::from_secs(duration_secs.max(1));
     let mut deaths_collection = 0u64;
     let mut deaths_avoid = 0u64;
     let mut resets_collection = 0u64;
