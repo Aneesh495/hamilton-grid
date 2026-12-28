@@ -8,7 +8,7 @@ import {
   chooseTokenAvoidDir,
 } from "./competitive.js";
 import { chooseCertifiedShortcutDir, CycleTable } from "./cycle.js";
-import { DenseOccupancy, SparseChunkMap, stepIndex, stepWorld } from "./occupancy.js";
+import { areAdjacent, DenseOccupancy, SparseChunkMap, stepIndex, stepWorld } from "./occupancy.js";
 import { DeterministicRng } from "./rng.js";
 import {
   CellKind,
@@ -25,6 +25,68 @@ import {
 
 function growsOnFood(mode: SimConfig["mode"]): boolean {
   return mode === "finite_standard" || mode === "endless_rerun" || mode === "infinite_arena";
+}
+
+// Validate the complete finite checkpoint before changing any live state.
+function validateDenseCheckpoint(ckpt: SimCheckpointJson): void {
+  const fail = (message: string): never => { throw new Error(`Invalid checkpoint: ${message}`); };
+  if (!ckpt || ckpt.format !== "HG_WEB_CKPT_V1" || !ckpt.config) fail("format");
+  const cfg = ckpt.config;
+  const integer = (n: number) => Number.isSafeInteger(n) && n >= 0;
+  const hex = (s: string) => typeof s === "string" && /^[0-9a-f]{1,16}$/i.test(s);
+  if (!integer(cfg.width) || !integer(cfg.height) || cfg.width < 2 || cfg.height < 2 ||
+      cfg.width > 2000 || cfg.height > 2000) fail("grid dimensions");
+  const total = cfg.width * cfg.height;
+  if (!["bounded_wall", "torus_wrap", "blocked_graph"].includes(cfg.topology) ||
+      !["finite_standard", "endless_rerun", "endless_no_growth", "total_token_avoid"].includes(cfg.mode) ||
+      !["splitmix64", "pcg32", "xoroshiro256pp"].includes(cfg.rngKind) ||
+      !["none", "symmetric_pillars", "cross_gates", "deterministic_sparse"].includes(cfg.obstaclePreset) ||
+      !["comb_horizontal", "comb_vertical", "concentric_spiral", "block_quad_itai", "torus_strip"].includes(cfg.cyclePattern) ||
+      !["certified_shortcut", "pure_cycle", "tail_safe_astar", "token_avoid_certified", "manual"].includes(cfg.policy)) fail("configuration");
+  if (!hex(cfg.seedHex) || !integer(cfg.initialLength) || cfg.initialLength < 1 || cfg.initialLength > total ||
+      !integer(cfg.growthPerFood) || !integer(cfg.obstacleDensityBps) || cfg.obstacleDensityBps > 10000 ||
+      !integer(cfg.nonGrowthPickupCount) || !integer(cfg.hazardTokenCount)) fail("configuration values");
+  for (const v of [ckpt.tick, ckpt.rawTicks, ckpt.batchedTicks, ckpt.pendingGrowth, ckpt.score,
+    ckpt.foodsEaten, ckpt.pickupsEaten, ckpt.turns, ckpt.resets, ckpt.deaths, ckpt.shortcutsTaken]) {
+    if (!integer(v)) fail("counter");
+  }
+  if (ckpt.rawTicks + ckpt.batchedTicks !== ckpt.tick ||
+      !integer(ckpt.currentDir) || ckpt.currentDir > 3) fail("tick or direction");
+  if (ckpt.terminal !== null && !["victory_full_board", "collision_wall", "collision_self",
+      "collision_obstacle", "collision_hazard", "tick_budget_reached", "no_free_spawn", "user_abort"].includes(ckpt.terminal)) fail("terminal status");
+  // HG_WEB_CKPT_V1 always stores four words, padding unused RNG slots.
+  if (!Array.isArray(ckpt.rngWordsHex) || ckpt.rngWordsHex.length !== 4 ||
+      !ckpt.rngWordsHex.every(hex)) fail("RNG state");
+  const usedWords = cfg.rngKind === "splitmix64" ? 1 : cfg.rngKind === "pcg32" ? 2 : 4;
+  if (ckpt.rngWordsHex.slice(usedWords).some(w => BigInt("0x" + w) !== 0n)) fail("RNG padding");
+  if (cfg.rngKind === "xoroshiro256pp" && ckpt.rngWordsHex.every(w => BigInt("0x" + w) === 0n)) fail("zero RNG state");
+  if (cfg.rngKind === "pcg32" && (BigInt("0x" + ckpt.rngWordsHex[1]) & 1n) === 0n) fail("RNG increment");
+  const occupied = new Uint8Array(total);
+  let marked = 0;
+  const mark = (indices: number[], label: string): void => {
+    if (!Array.isArray(indices)) fail(label);
+    for (const cell of indices) {
+      if (!integer(cell) || cell >= total || occupied[cell]) fail(`${label} overlap or bounds`);
+      occupied[cell] = 1;
+      marked++;
+    }
+  };
+  mark(ckpt.bodyTailToHead, "body");
+  if (ckpt.bodyTailToHead.length === 0) fail("empty body");
+  const wrap = cfg.topology === "torus_wrap";
+  for (let i = 1; i < ckpt.bodyTailToHead.length; i++) {
+    if (!areAdjacent(ckpt.bodyTailToHead[i - 1], ckpt.bodyTailToHead[i], cfg.width, cfg.height, wrap)) fail("body adjacency");
+  }
+  mark(ckpt.obstacles, "obstacles");
+  mark(ckpt.pickups, "pickups");
+  mark(ckpt.hazards, "hazards");
+  if (ckpt.food !== null) {
+    if (!Array.isArray(ckpt.food) || ckpt.food.length !== 2 || !integer(ckpt.food[0]) ||
+        !integer(ckpt.food[1]) || ckpt.food[0] >= cfg.width || ckpt.food[1] >= cfg.height) fail("food");
+    mark([ckpt.food[1] * cfg.width + ckpt.food[0]], "food");
+  }
+  mark(ckpt.freePoolCells, "free pool");
+  if (marked !== total) fail("incomplete occupancy partition");
 }
 
 export class HamiltonEngine {
@@ -874,6 +936,7 @@ export class HamiltonEngine {
   }
 
   restoreCheckpoint(ckpt: SimCheckpointJson): void {
+    validateDenseCheckpoint(ckpt);
     const cfg: SimConfig = {
       specVersion: 1,
       width: ckpt.config.width,
@@ -891,15 +954,14 @@ export class HamiltonEngine {
       cyclePattern: ckpt.config.cyclePattern,
       policy: ckpt.config.policy,
     };
-    this.config = cfg;
     const w = cfg.width;
     const h = cfg.height;
     const total = w * h;
     const occ = new DenseOccupancy(w, h);
     const body = new DenseBodyRing(total);
-    this.segAge = new Uint32Array(total);
+    const segAge = new Uint32Array(total);
     const wrap = cfg.topology === "torus_wrap";
-    this.cycle =
+    const cycle =
       cfg.topology === "blocked_graph"
         ? null
         : CycleTable.build(w, h, wrap, cfg.cyclePattern);
@@ -914,26 +976,41 @@ export class HamiltonEngine {
             : CellKind.Body;
       body.pushHead(c);
       occ.markSnake(c, k);
-      this.segAge[c] = i + 1;
+      segAge[c] = i + 1;
     }
     for (const o of ckpt.obstacles) occ.placeItem(o, CellKind.Obstacle);
     for (const p of ckpt.pickups) occ.placeItem(p, CellKind.Pickup);
     for (const hz of ckpt.hazards) occ.placeItem(hz, CellKind.Hazard);
-    this.pickups = [...ckpt.pickups];
-    this.hazards = [...ckpt.hazards];
+    let foodCell: number | null = null;
     if (ckpt.food) {
       const fc = ckpt.food[1] * w + ckpt.food[0];
       occ.placeItem(fc, CellKind.Food);
-      this.foodCell = fc;
-    } else {
-      this.foodCell = null;
+      foodCell = fc;
     }
     occ.freePool.restoreExactOrder(ckpt.freePoolCells);
 
+    const rng = new DeterministicRng(cfg.rngKind, cfg.seed);
+    rng.restoreStateWordsHex(ckpt.rngWordsHex);
+
+    // Commit only after complete validation and reconstruction.
+    this.config = cfg;
     this.occ = occ;
     this.body = body;
-    this.rng = new DeterministicRng(cfg.rngKind, cfg.seed);
-    this.rng.restoreStateWordsHex(ckpt.rngWordsHex);
+    this.cycle = cycle;
+    this.segAge = segAge;
+    this.rng = rng;
+    this.foodCell = foodCell;
+    this.pickups = [...ckpt.pickups];
+    this.hazards = [...ckpt.hazards];
+    this.sparseMap = null;
+    this.sparseBody = null;
+    this.sparseOccupied.clear();
+    this.sparseFood = null;
+    this.recentArcs = [];
+    this.monotoneOk = true;
+    this.lastDelta = 1;
+    this.lastGapToTail = 0;
+    this.lastHeadroom = 3;
     this.currentDir = ckpt.currentDir;
     this.pendingGrowth = ckpt.pendingGrowth;
     this.tick = ckpt.tick;

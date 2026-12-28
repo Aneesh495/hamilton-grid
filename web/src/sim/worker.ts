@@ -192,10 +192,16 @@ ctx.onmessage = (ev: MessageEvent<WorkerRequest>) => {
     }
 
     case "restore_ckpt": {
-      engine.restoreCheckpoint(msg.ckpt);
+      try {
+        engine.restoreCheckpoint(msg.ckpt);
+      } catch (error) {
+        ctx.postMessage({ type: "ckpt_restore_error", message: error instanceof Error ? error.message : "Checkpoint restore failed" });
+        break;
+      }
       replayQueue = [];
       replayIdx = 0;
       resetTps();
+      ctx.postMessage({ type: "ckpt_restored", config: engine.config, tick: engine.tick });
       const snap = buildSnapshot(0, 0, Math.min(80, engine.config.width), Math.min(60, engine.config.height), true);
       ctx.postMessage(snap, [snap.kinds.buffer, snap.heat.buffer]);
       break;

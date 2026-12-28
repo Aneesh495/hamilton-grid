@@ -74,10 +74,78 @@ test("worker reports only actually executed steps and zero on terminal idle", as
     // Restore starts a new clock window instead of retaining the last run's TPS.
     send({ type: "export_ckpt" });
     const saved = messages.at(-1).ckpt;
+    const bad = structuredClone(saved);
+    bad.freePoolCells.pop();
+    send({ type: "restore_ckpt", ckpt: bad });
+    assert.equal(messages.at(-1).type, "ckpt_restore_error");
+    assert.equal(snapshot().rawTicks, burst.rawTicks);
     send({ type: "restore_ckpt", ckpt: saved });
+    assert.equal(messages.at(-2).type, "ckpt_restored");
     assert.equal(snapshot().tpsMeasured, 0);
   } finally {
     globalThis.performance = originalPerformance;
     delete globalThis.self;
   }
+});
+
+test("dense checkpoint replacement clears sparse episode state", () => {
+  const source = new HamiltonEngine(config());
+  source.step(1);
+  source.step(1);
+  const saved = source.exportCheckpoint();
+  const target = new HamiltonEngine({ ...config("infinite_arena"), topology: "infinite_chunked", width: 0, height: 0 });
+  target.step(1);
+  target.restoreCheckpoint(saved);
+  assert.ok(target.sparseMap === null, "old sparse map survived dense restore");
+  assert.ok(target.sparseBody === null, "old sparse body survived dense restore");
+  assert.equal(target.sparseOccupied.size, 0);
+  assert.equal(target.sparseFood, null);
+  assert.deepEqual(target.exportCheckpoint(), saved);
+  assert.deepEqual(target.step(1), source.step(1));
+  assert.deepEqual(target.exportCheckpoint(), source.exportCheckpoint());
+});
+
+test("invalid dense checkpoint is rejected without changing the active episode", () => {
+  const engine = new HamiltonEngine(config());
+  engine.step(1);
+  const saved = engine.exportCheckpoint();
+  const cases = [
+    (c) => { c.bodyTailToHead[1] = c.bodyTailToHead[0]; },
+    (c) => { c.freePoolCells[0] = c.freePoolCells[1]; },
+    (c) => { c.freePoolCells.pop(); },
+    (c) => { c.rngWordsHex = ["0", "0", "0", "0"]; },
+    (c) => { c.rawTicks++; },
+  ];
+  for (const mutate of cases) {
+    const bad = structuredClone(saved);
+    mutate(bad);
+    assert.throws(() => engine.restoreCheckpoint(bad), /checkpoint/i);
+    assert.deepEqual(engine.exportCheckpoint(), saved);
+  }
+  const control = new HamiltonEngine(config());
+  control.restoreCheckpoint(saved);
+  assert.deepEqual(engine.step(1), control.step(1));
+  assert.deepEqual(engine.exportCheckpoint(), control.exportCheckpoint());
+});
+
+test("finite checkpoint continuation agrees across all three RNGs and four modes", () => {
+let tested=0,steps=0;
+  for(const size of [4,8,12]) for(const mode of ["finite_standard","endless_rerun","endless_no_growth","total_token_avoid"]) for(const rngKind of ["splitmix64","pcg32","xoroshiro256pp"]) {
+   const cfg={...defaultConfig1000(),width:size,height:size,mode,rngKind,seed:132n,initialLength:3,policy:"pure_cycle",obstaclePreset:"none",nonGrowthPickupCount:mode==="endless_no_growth"?2:0,hazardTokenCount:0};
+   const src=new HamiltonEngine(cfg);
+   for(let i=0;i<180;i++) {
+    if(i%17===0) {
+     const saved=src.exportCheckpoint();
+     const target=new HamiltonEngine({...cfg,width:0,height:0,topology:"infinite_chunked",mode:"infinite_arena"});
+     target.restoreCheckpoint(saved);
+     assert.deepEqual(target.exportCheckpoint(),saved);
+     const a=src.step(),b=target.step();
+     assert.deepEqual(b,a);
+     assert.deepEqual(target.exportCheckpoint(),src.exportCheckpoint());
+     tested++;steps++;
+    } else {src.step();steps++;}
+   }
+  }
+  assert.equal(tested, 396);
+  assert.equal(steps, 6480);
 });
