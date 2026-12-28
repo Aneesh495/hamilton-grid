@@ -414,3 +414,169 @@ mod raw_campaign_tests{
         assert!(raw_campaign(4,4,71,0).is_err());
     }
 }
+
+#[derive(Debug)]
+struct GrowthWindow {
+    start: RawCheckpoint, end: RawCheckpoint, physical: u64,
+    growth: u64, restored_checkpoints: usize, memory_bytes: usize, elapsed_ns: u128,
+}
+fn checkpoint_state(m: &Model) -> RawCheckpoint {
+    RawCheckpoint { tick: m.tick, len: m.len, head: m.head, tail: m.tail, food: m.food,
+        turns: m.turns, draws: m.rng.draws, rng: m.rng.words }
+}
+fn checked_resume(raw: DenseSim, m: &Model, lit: &Literal) -> Result<DenseSim, String> {
+    check_board(&raw, m, lit)?;
+    let cp = CheckpointData::from_dense(&raw);
+    let restored = CheckpointData::decode_bytes(&cp.encode_bytes())?.restore_dense(false)?;
+    if restored.snapshot() != raw.snapshot() {
+        return Err("growth window checkpoint changed state".into());
+    }
+    check_board(&restored, m, lit)?;
+    Ok(restored)
+}
+
+/// Seeded batch preparation is independently validated but not counted as
+/// physical movement. Each resumed window checks every actual DenseSim step.
+fn growth_windows(w: u32, h: u32, seed: u64, requested: u64) -> Result<Vec<GrowthWindow>, String> {
+    if !(4..=1000).contains(&w) || !(4..=1000).contains(&h) || (w%2==1 && h%2==1)
+        || !(1..=10_000_000).contains(&requested) {
+        return Err("canonical-growth-windows requires dimensions 4..1000, one even, and 1..10000000 requested ticks per profile".into());
+    }
+    let lit = Literal::new(w,h)?;
+    let n = lit.n();
+    let cycle = CycleTable::build(w,h,false,CyclePattern::CombHorizontal).map_err(|e|e.to_string())?;
+    if cycle.cycle != lit.cells { return Err("independent game cycle disagreement".into()); }
+    let mut cfg = SimConfig::standard_board(w,h,seed);
+    cfg.spawn_rule = SpawnRule::CanonicalCombV1;
+    let initial = DenseSim::with_initial_body(cfg.clone(), &lit.cells[..3], lit.dirs[1], false)
+        .map_err(|e|e.to_string())?;
+    let mut batch = ContiguousBatchRunner::from_contiguous_sim(&initial,&cycle)?;
+    let mut model = Model::new(n,seed);
+    check_board(&initial,&model,&lit)?;
+    check_batch(&batch,&model,n)?;
+    drop(initial);
+    let mut starts = vec![(n/2).max(3),(n*7/8).max(3),n-(n/8).clamp(1,64)];
+    starts.sort_unstable();
+    starts.dedup();
+    let mut rows = Vec::new();
+    for start_len in starts {
+        while model.len < start_len {
+            let distance = model.distance(n)?;
+            model.shift(&lit,distance,true)?;
+            let (skip,ate) = batch.advance_to_next_food(&cycle)?;
+            if !ate || skip+1 != distance as u64 {
+                return Err("seeded preparation batch endpoint mismatch".into());
+            }
+            check_batch(&batch,&model,n)?;
+        }
+        let mut m = model.clone();
+        let raw = batch.materialize_dense_sim(cfg.clone(),&cycle,false)?;
+        let mut raw = checked_resume(raw,&m,&lit)?;
+        let start = checkpoint_state(&m);
+        // The materialized engine's pre-window counters have modeled history.
+        // Only differences from these baselines count as physical observations.
+        let raw_base = raw.raw_ticks;
+        let batch_base = raw.batched_ticks;
+        let memory_bytes = raw.memory_accounting().total_bytes();
+        let started = Instant::now();
+        let mut physical = 0u64;
+        let mut restored_checkpoints = 1usize;
+        while physical < requested && m.len < n {
+            let old_head = m.head;
+            let old_tail = m.tail;
+            let dir = lit.dirs[old_head];
+            let grow = m.food == Some((old_head+1)%n);
+            m.shift(&lit,1,grow)?;
+            let out = raw.step(dir);
+            physical += 1;
+            let world = |rank:usize| GridPos::from_index(lit.cells[rank],w).to_world();
+            if out.tick != m.tick || out.dir != dir || out.ate_food != grow || out.ate_pickup
+                || out.batch_steps != 1 || out.prev_head != world(old_head) || out.next_head != world(m.head)
+                || out.spawned_food != if grow {m.food.map(world)} else {None}
+                || out.vacated_tail != if grow {None} else {Some(world(old_tail))}
+                || out.terminal != raw.terminal || raw.raw_ticks != raw_base + physical
+                || raw.batched_ticks != batch_base || raw.occ.kind(lit.cells[m.head]) != CellKind::Head
+                || raw.occ.kind(lit.cells[m.tail]) != CellKind::Tail
+                || (!grow && raw.occ.kind(lit.cells[old_tail]) != CellKind::Empty)
+            {
+                return Err(format!("independent growth-window step mismatch at modeled tick {}",m.tick));
+            }
+            check_dense(&raw,&m,&lit)?;
+            if physical % 2_000_000 == 0 || physical == requested || m.len == n {
+                raw = checked_resume(raw,&m,&lit)?;
+                restored_checkpoints += 1;
+            }
+        }
+        if m.tick-start.tick != physical || raw.raw_ticks-raw_base != physical || raw.batched_ticks != batch_base {
+            return Err("physical growth-window denominator mismatch".into());
+        }
+        rows.push(GrowthWindow { growth: (m.len-start.len) as u64, start, end: checkpoint_state(&m),
+            physical, restored_checkpoints, memory_bytes, elapsed_ns: started.elapsed().as_nanos() });
+    }
+    Ok(rows)
+}
+
+fn state_json(cp: &RawCheckpoint) -> JsonValue {
+    json_obj(vec![
+        ("modeled_tick",dec(cp.tick)),("length",dec(cp.len)),("head_rank",dec(cp.head)),
+        ("tail_rank",dec(cp.tail)),("food_rank",cp.food.map(dec).unwrap_or(JsonValue::Null)),
+        ("turns",dec(cp.turns)),("independent_rng_draws",dec(cp.draws)),
+        ("rng_words_hex",JsonValue::Array(cp.rng.iter().map(|x|JsonValue::String(format!("{x:016x}"))).collect())),
+    ])
+}
+pub fn run_growth_windows(w:u32,h:u32,seed:u64,ticks:u64,out:&Path) -> Result<(),String> {
+    let rows = growth_windows(w,h,seed,ticks)?;
+    let profiles = rows.iter().map(|r| json_obj(vec![
+        ("initial",state_json(&r.start)),("final",state_json(&r.end)),
+        ("physical_raw_ticks",dec(r.physical)),("physical_batch_ticks",dec(0)),
+        ("actual_growth_events",dec(r.growth)),("checkpoint_roundtrips",dec(r.restored_checkpoints)),
+        ("engine_memory_bytes",dec(r.memory_bytes)),("window_elapsed_ns",dec(r.elapsed_ns)),
+    ])).collect();
+    let report = json_obj(vec![
+        ("format",JsonValue::String("canonical_growth_windows_v1".into())),
+        ("scope",JsonValue::String("actual audited native raw continuations from independently batch-prepared seed checkpoints; prep history excluded from physical ticks; no 24h claim".into())),
+        ("width",dec(w)),("height",dec(h)),("seed_decimal",dec(seed)),
+        ("requested_physical_ticks_per_profile",dec(ticks)),
+        ("total_physical_raw_ticks",dec(rows.iter().map(|r|r.physical).sum::<u64>())),
+        ("profiles",JsonValue::Array(profiles)),
+    ]);
+    write_atomic_bytes(out,report.to_pretty_string().as_bytes())
+}
+
+#[cfg(test)]
+mod growth_window_tests {
+    use super::*;
+    use std::io::Write;
+    #[test]
+    #[cfg_attr(debug_assertions, ignore = "large true-step windows run in release-mode CI")]
+    fn actual_mid_high_and_terminal_growth_windows_match_preregistered_seed71() {
+        let r = growth_windows(1000,1000,71,10_000_000).unwrap();
+        assert_eq!(r.len(),3);
+        assert_eq!(r.iter().map(|x|(x.start.len,x.start.tick,x.physical,x.growth,x.end.len,x.end.tick,x.end.head,x.end.tail,x.end.food,x.end.turns,x.end.draws)).collect::<Vec<_>>(),
+            vec![(500000,187565162273,10000000,40,500040,187575162273,162275,662236,Some(285929),375150324,500079),
+                 (875000,246140648568,10000000,159,875159,246150648568,648570,773412,Some(658710),492301298,875215),
+                 (999936,250047705655,1013,64,1000000,250047706668,706670,706671,None,500095414,1000054)]);
+        assert_eq!(r[0].end.rng,[0x3e79c8f9f5d51602,0x264a77c17bd8e437,0x11fbbd656b12bb64,0x9fb762612cb2cc4f]);
+        assert_eq!(r[1].end.rng,[0x577f0c8efe5871c1,0x3c33b40a1b508798,0xc8a273dd62cda047,0x9cc4253c6844f961]);
+        assert_eq!(r[2].end.rng,[0x05f5fba27dd12d26,0x1ec86ef8a32269eb,0x09d426ef48f42a70,0x63d83d28ae33147d]);
+        for x in r {
+            writeln!(std::io::stdout(),"canonical-growth-window initial_length={} final_length={} physical_raw_ticks={} growth_events={} restored_checkpoints={} elapsed_ns={} engine_memory_bytes={}",
+                x.start.len,x.end.len,x.physical,x.growth,x.restored_checkpoints,x.elapsed_ns,x.memory_bytes).unwrap();
+        }
+    }
+    #[test]
+    fn small_growth_windows_stop_at_victory_or_requested_limit() {
+        for (w,h) in [(4,4),(5,4),(4,5)] {
+            let rows = growth_windows(w,h,99,100).unwrap();
+            assert!(rows.len() >= 2);
+            for row in rows {
+                assert_eq!(row.end.tick-row.start.tick,row.physical);
+                assert_eq!(row.end.len-row.start.len,row.growth as usize);
+                assert!(row.end.len == (w*h) as usize || row.physical == 100);
+                assert!(row.restored_checkpoints >= 2);
+            }
+        }
+        assert!(growth_windows(5,5,99,1).is_err());
+        assert!(growth_windows(4,4,99,0).is_err());
+    }
+}
