@@ -88,6 +88,9 @@ export class HamiltonEngine {
     this.foodCell = null;
     this.recentArcs = [];
     this.monotoneOk = true;
+    this.lastDelta = 1;
+    this.lastGapToTail = 0;
+    this.lastHeadroom = 3;
 
     if (cfg.mode === "infinite_arena" || cfg.topology === "infinite_chunked") {
       this.occ = null;
@@ -419,6 +422,14 @@ export class HamiltonEngine {
       return this.stepSparse(dir);
     }
 
+    // Rerun replaces the board, body, cycle and RNG. Resolve it before
+    // taking any references or reading coordinates from the new episode.
+    if (this.terminal !== null && this.config.mode === "endless_rerun") {
+      this.resets += 1;
+      const nextSeed = (this.config.seed + BigInt(this.resets) * 7919n) & 0xffff_ffff_ffff_ffffn;
+      this.initFromConfig({ ...this.config, seed: nextSeed });
+    }
+
     const occ = this.occ!;
     const body = this.body!;
     const w = this.config.width;
@@ -428,12 +439,9 @@ export class HamiltonEngine {
     const prevY = (prevHead / w) | 0;
 
     if (this.terminal !== null) {
-      if (this.config.mode === "endless_rerun") {
-        this.resets += 1;
-        const nextSeed = (this.config.seed + BigInt(this.resets) * 7919n) & 0xffff_ffff_ffff_ffffn;
-        this.initFromConfig({ ...this.config, seed: nextSeed });
-      } else {
-        return {
+      // A fresh configuration can itself be terminal (for example a
+      // completely filled board). Do not attempt a phantom move.
+      return {
           tick: this.tick,
           dir: this.currentDir,
           prevHeadX: prevX,
@@ -446,7 +454,6 @@ export class HamiltonEngine {
           foodY: this.foodCell !== null ? (this.foodCell / w) | 0 : null,
           terminal: this.terminal,
         };
-      }
     }
 
     const dir = requestedDir ?? this.selectAutoDir();

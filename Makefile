@@ -1,12 +1,12 @@
-SHELL := /bin/zsh
+SHELL := /bin/sh
 CARGO := cargo
 BIN := target/release/hamilton-grid
-TSC := $(shell command -v tsc 2>/dev/null || echo /Users/aneeshkrishna/.local/share/dev-toolkit/npm/bin/tsc)
+TSC ?= $(shell if [ -x web/node_modules/.bin/tsc ]; then printf '%s' web/node_modules/.bin/tsc; else command -v tsc 2>/dev/null || printf '%s' tsc; fi)
 PYTHON := python3
 DOT := dot
 
 .PHONY: all bootstrap doctor build test demo bench acceptance verify docs release \
-        cycle-test full-fill soak soak-24h neg-controls loc-audit clean
+        cycle-test full-fill soak soak-24h neg-controls loc-audit clean web-test
 
 all: build
 
@@ -27,8 +27,12 @@ build:
 	@$(CARGO) build --workspace --release
 	@if [ -d web/src ]; then "$(TSC)" -p web/tsconfig.json; fi
 
-test:
+test: web-test
 	@$(CARGO) test --workspace
+
+web-test:
+	@"$(TSC)" -p web/tsconfig.json
+	@node --test web/tests/runtime-regressions.test.mjs
 
 cycle-test: build
 	@$(BIN) cycle-test --out evidence/cycle_test_report.json
