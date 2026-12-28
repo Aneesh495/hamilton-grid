@@ -542,3 +542,32 @@ test("public browser certificate rejects malformed supplied sequence without thr
   assert.equal(degenerate.valid,false);
   assert.equal(degenerate.digestHex,"0000000000000000");
 });
+
+
+test("worker stamps the actual transferable snapshot after construction on its monotonic epoch", async () => {
+  const savedPerf=globalThis.performance;
+  let now=100;
+  globalThis.performance={timeOrigin:1700000000000,now:()=>now++};
+  const messages=[];
+  globalThis.self={onmessage:null,postMessage:(message,transfer)=>messages.push({message,transfer,posted:now})};
+  try{
+    await import("../dist/sim/worker.js?post-phase");
+    const send=data=>globalThis.self.onmessage({data});
+    send({type:"init",config:config(),requestId:1});
+    send({type:"snapshot_request",requestId:2,x0:0,y0:0,vw:8,vh:8,fullGrid:true});
+    for(const row of messages){
+      const snap=row.message;
+      assert.equal(snap.type,"snapshot");
+      assert.equal(snap.postedEpochMs,globalThis.performance.timeOrigin+row.posted-1);
+      assert.deepEqual(row.transfer,[snap.kinds.buffer,snap.heat.buffer]);
+      assert.equal(snap.kinds.byteLength,64);
+      assert.equal(snap.heat.byteLength,64);
+      assert.ok(snap.phaseProfile.buildMs>=0);
+    }
+    assert.equal(messages.length,2);
+    assert.ok(messages[1].message.postedEpochMs>messages[0].message.postedEpochMs);
+  }finally{
+    globalThis.performance=savedPerf;
+    delete globalThis.self;
+  }
+});
