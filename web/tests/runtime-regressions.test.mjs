@@ -362,3 +362,54 @@ test("adaptive heat encoding matches full reference bytes and bounds sparse work
   const fresh=new DenseOccupancy(128,128);
   assert.equal(fresh.encodeHeatPlane().scannedCells,0,"new episode begins with fresh index");
 });
+
+// Independent coordinate formula and literal native hazard placement fixture.
+test("certified browser perimeter avoids all tokens and survives checkpoint restore", async () => {
+  const { TsOracleSim } = await import("../dist/sim/oracle.js");
+  const expectedHazards = [218,834,578,858,594,590,602,850,454,470,722,90,854,586,202,582,70,846,730,462,74,450,338,466,838,78,82,322];
+  for (const [w,h,len,seed,count] of [[8,8,24,71n,120],[16,12,32,71n,120],[32,32,10,20261213n,28],[64,64,16,71n,120]]) {
+    const cfg={...defaultConfig1000(),width:w,height:h,mode:"total_token_avoid",policy:"token_avoid_certified",
+      initialLength:len,seed,growthPerFood:0,nonGrowthPickupCount:0,hazardTokenCount:count};
+    const engine=new HamiltonEngine(cfg);
+    const perimeter=2*(w+h)-4;
+    function literalAt(position) {
+      const i=position%perimeter;
+      if(i<w)return i;
+      if(i<w+h-1)return (i-w+1)*w+w-1;
+      if(i<2*w+h-2)return (h-1)*w+w-2-(i-(w+h-1));
+      return (perimeter-i)*w;
+    }
+    assert.deepEqual(engine.body.toArrayTailToHead(),Array.from({length:len},(_,i)=>literalAt(i)));
+    if(w===32)assert.deepEqual(engine.hazards,expectedHazards);
+    const routeInfo=engine.certificateInfo().avoidance;
+    assert.ok(routeInfo?.valid,"must certify actual oriented perimeter, not general board cycle");
+    assert.equal(routeInfo.routeCells,perimeter);
+    const hazards=[...engine.hazards],oracle=new TsOracleSim(engine);
+    for(let i=0;i<perimeter*8;i++){
+      const out=engine.step();
+      assert.equal(out.terminal,null);
+      assert.equal(out.ateFood,false);assert.equal(out.atePickup,false);
+      assert.equal(engine.body.head(),literalAt(len+i));
+      assert.equal(oracle.stepObserved(out.dir,null),null);
+      assert.equal(oracle.verifyMatches(engine),null);
+      if(i%31===0)assert.deepEqual(engine.body.toArrayTailToHead(),Array.from({length:len},(_,j)=>literalAt(i+1+j)));
+    }
+    assert.deepEqual(engine.hazards,hazards);
+    assert.equal(engine.score,0);assert.equal(engine.deaths,0);assert.equal(engine.resets,0);
+    const ckpt=engine.exportCheckpoint(),restored=new HamiltonEngine(cfg);
+    restored.restoreCheckpoint(ckpt);
+    assert.ok(restored.certificateInfo().avoidance.valid);
+    for(let i=0;i<perimeter;i++)assert.deepEqual(restored.step(),engine.step());
+    assert.deepEqual(restored.exportCheckpoint(),engine.exportCheckpoint());
+    console.log("browser perimeter",w,h,len,perimeter,"oracle ticks",perimeter*8,"zero contacts");
+  }
+  // A valid general game checkpoint with a hazard relocated onto the ring
+  // is not a valid avoidance certificate. Do not conflate the two.
+  const cfg={...defaultConfig1000(),width:32,height:32,mode:"total_token_avoid",policy:"token_avoid_certified",
+      initialLength:10,growthPerFood:0,nonGrowthPickupCount:0,hazardTokenCount:28};
+  const e=new HamiltonEngine(cfg),bad=e.exportCheckpoint(),freeIndex=bad.freePoolCells.indexOf(15);
+  assert.ok(freeIndex>=0);
+  [bad.hazards[0],bad.freePoolCells[freeIndex]]=[bad.freePoolCells[freeIndex],bad.hazards[0]];
+  e.restoreCheckpoint(bad);
+  assert.equal(e.certificateInfo().avoidance.valid,false);
+});
