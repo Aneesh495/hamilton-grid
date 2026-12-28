@@ -25,7 +25,8 @@ pub mod workload;
 
 pub use adversarial_gen::{build_adversarial_fixtures, AdversarialFixture};
 pub use avoid_corridor::{
-    default_certified_avoid_cycle, prove_token_avoid_corridor_viability, AvoidanceViabilityProof,
+    build_certified_perimeter_avoid_sim, default_certified_avoid_cycle,
+    prove_token_avoid_corridor_viability, AvoidanceViabilityProof, CertifiedAvoidanceRing,
 };
 pub use batch_fill::{
     audit_contiguous_batch_endpoint, flush_to_contiguous_cycle, is_body_contiguous_on_cycle,

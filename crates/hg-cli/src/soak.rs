@@ -5,7 +5,7 @@
 
 use hg_core::{DenseSim, DifferentialAuditor, GameMode, SimConfig, TerminalReason};
 use hg_cycle::{
-    build_certified_token_avoid_sim, choose_certified_shortcut_dir, choose_token_avoid_dir,
+    build_certified_perimeter_avoid_sim, choose_certified_shortcut_dir,
     CyclePattern, CycleTable, ShortcutConfig,
 };
 use hg_replay::{json_obj, write_atomic_bytes, CheckpointData, JsonValue};
@@ -34,7 +34,8 @@ pub fn run_soak(
     let mut collection_audit = DifferentialAuditor::from_dense(&sim_col).map_err(|e|e.to_string())?;
 
     // Variant B: Certified TotalTokenAvoid zero-contact avoidance (fixed length 16 on 64x64 with 120 tokens)
-    let (mut sim_avoid, cycle_avoid) = build_certified_token_avoid_sim(64, 64, 16, 120, seed + 1)?;
+    let (mut sim_avoid, mut route_avoid) = build_certified_perimeter_avoid_sim(64, 64, 16, 120, seed + 1)?;
+    let mut avoidance_audit = DifferentialAuditor::from_dense(&sim_avoid).map_err(|e|e.to_string())?;
 
     // Start the observer clocks only after both variants are ready to step.
     let wall_start_utc = unix_epoch_secs_f64();
@@ -84,14 +85,14 @@ pub fn run_soak(
         }
 
         // Step Zero-Contact Avoidance variant
-        let d_av = choose_token_avoid_dir(&sim_avoid, Some(&cycle_avoid));
-        let out_av = sim_avoid.step(d_av);
+        let d_av = route_avoid.next_dir(&sim_avoid)?;
+        let out_av = avoidance_audit.audit_step(&mut sim_avoid,d_av)?;
         if let Some(term) = out_av.terminal {
             if term.is_death() || term == TerminalReason::CollisionHazard {
                 deaths_avoid += 1;
             }
             resets_avoid += 1;
-            let (s_fresh, _) = build_certified_token_avoid_sim(
+            let (s_fresh, new_route) = build_certified_perimeter_avoid_sim(
                 64,
                 64,
                 16,
@@ -99,6 +100,8 @@ pub fn run_soak(
                 seed.wrapping_add(resets_avoid + 100),
             )?;
             sim_avoid = s_fresh;
+            route_avoid = new_route;
+            avoidance_audit = DifferentialAuditor::from_dense(&sim_avoid).map_err(|e|e.to_string())?;
         }
 
         if Instant::now() >= next_heartbeat {
@@ -124,6 +127,7 @@ pub fn run_soak(
                     ("collection_pickups", JsonValue::Number(sim_col.pickups_eaten as f64)),
                     ("collection_deaths", JsonValue::Number(deaths_collection as f64)),
                     ("avoid_ticks", JsonValue::Number(sim_avoid.tick as f64)),
+                    ("avoid_oracle_steps", JsonValue::Number(avoidance_audit.steps_audited as f64)),
                     ("avoid_deaths", JsonValue::Number(deaths_avoid as f64)),
                 ]));
             }
@@ -139,7 +143,8 @@ pub fn run_soak(
         && resets_avoid == 0
         && sim_col.tick > 0
         && collection_audit.steps_audited == sim_col.tick
-        && sim_avoid.tick > 0;
+        && sim_avoid.tick > 0
+        && avoidance_audit.steps_audited == sim_avoid.tick;
     let full_24h_satisfied = full_24h_gate(duration_secs, elapsed_secs, deaths_collection, deaths_avoid, pilot_passed);
 
     write_atomic_bytes(
@@ -178,6 +183,8 @@ pub fn run_soak(
                 ("fixed_length", JsonValue::Number(sim_avoid.body.len() as f64)),
                 ("hazard_tokens", JsonValue::Number(sim_avoid.hazard_cells.len() as f64)),
                 ("ticks", JsonValue::Number(sim_avoid.tick as f64)),
+                ("oracle_steps", JsonValue::Number(avoidance_audit.steps_audited as f64)),
+                ("safe_perimeter_cells", JsonValue::Number(route_avoid.len() as f64)),
                 ("deaths", JsonValue::Number(deaths_avoid as f64)),
                 ("resets", JsonValue::Number(resets_avoid as f64)),
             ]),
@@ -272,6 +279,17 @@ mod tests {
         let collection = report.get("collection_variant").unwrap();
         assert_eq!(collection.get("oracle_steps").and_then(|v|v.as_u64()),
             collection.get("ticks").and_then(|v|v.as_u64()));
+        let avoidance=report.get("token_avoid_variant").unwrap();
+        assert_eq!(avoidance.get("oracle_steps").and_then(|v|v.as_u64()),
+            avoidance.get("ticks").and_then(|v|v.as_u64()));
+        assert_eq!(avoidance.get("safe_perimeter_cells").and_then(|v|v.as_u64()),Some(252));
+        use std::io::Write;
+        writeln!(std::io::stderr(),"real-time oracle soak secs={:.3} collection_ticks={} foods={} pickups={} avoid_ticks={} route=252",
+            report.get("observed_monotonic_secs").and_then(|v|v.as_f64()).unwrap(),
+            collection.get("ticks").and_then(|v|v.as_u64()).unwrap(),
+            collection.get("foods_eaten").and_then(|v|v.as_u64()).unwrap(),
+            collection.get("pickups_eaten").and_then(|v|v.as_u64()).unwrap(),
+            avoidance.get("ticks").and_then(|v|v.as_u64()).unwrap()).unwrap();
         let report_path = path.join("soak_report.json");
         let replace = |value: &JsonValue| write_atomic_bytes(&report_path, value.to_pretty_string().as_bytes()).unwrap();
 
@@ -322,6 +340,15 @@ mod tests {
         }
         replace(&bad);
         assert!(!audit_soak_directory(&path).passed, "missing scalar replay progress cannot satisfy the soak");
+
+        let mut bad = report.clone();
+        if let JsonValue::Object(root)=&mut bad {
+            if let Some(JsonValue::Object(av))=root.get_mut("token_avoid_variant") {
+                av.insert("safe_perimeter_cells".into(),JsonValue::Number(251.0));
+            }
+        }
+        replace(&bad);
+        assert!(!audit_soak_directory(&path).passed,"false perimeter length must fail the audit");
 
         replace(&report);
         let collection = path.join("collection_latest.hgckpt");
