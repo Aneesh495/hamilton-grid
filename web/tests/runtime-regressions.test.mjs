@@ -571,3 +571,75 @@ test("worker stamps the actual transferable snapshot after construction on its m
     delete globalThis.self;
   }
 });
+
+test("minimap retains the immutable raster only while the viewport rectangle changes", async () => {
+  const {MacroMinimap}=await import("../dist/render/mipmap_renderer.js");
+  const {THEMES}=await import("../dist/render/palette.js");
+  const images=[],rects=[];
+  const context={
+    createImageData:(width,height)=>({width,height,data:new Uint8ClampedArray(width*height*4)}),
+    putImageData:image=>images.push(Array.from(image.data)),
+    strokeRect:(...args)=>rects.push(args),
+  };
+  const canvas={width:4,height:3,getContext:()=>context};
+  const minimap=new MacroMinimap(canvas);
+  let reads=0;
+  const counted=values=>new Proxy(values,{get(target,key){if(typeof key==="string"&&/^[0-9]+$/.test(key))reads++;return target[key];}});
+  const source=new Uint8Array(64);source[2]=2;source[63]=4;
+  const kinds=counted(source), heat=counted(new Uint8Array(64).fill(100));
+  const render=(id,view=0,show=true,palette=THEMES.obsidian,k=kinds,h=heat)=>
+    minimap.render(8,8,0,0,8,8,k,h,view,view,view+4,view+4,show,palette,id);
+  render(1);
+  const first=reads;
+  assert.ok(first>0);
+  render(1,2);
+  assert.equal(reads,first,"same tagged snapshot redraw must not sample any cells");
+  assert.deepEqual(images[0],images[1],"base raster stays pixel-identical");
+  assert.notDeepEqual(rects[0],rects[1],"viewport stroke must still follow pan");
+  render(1,2,false);
+  assert.ok(reads>first);assert.notDeepEqual(images[1],images[2],"heat toggle invalidates raster");
+  const afterHeat=reads;
+  render(1,2,false,THEMES.solaris);
+  assert.ok(reads>afterHeat);assert.notDeepEqual(images[2],images[3],"palette invalidates raster");
+  const afterPalette=reads;
+  render(2,2,false,THEMES.solaris,counted(new Uint8Array(64)),heat);
+  assert.ok(reads>afterPalette);
+  const fresh=reads;
+  render(undefined,2,false,THEMES.solaris);
+  const firstUntagged=reads;
+  render(undefined,2,false,THEMES.solaris);
+  assert.ok(firstUntagged>fresh&&reads>firstUntagged);
+  assert.deepEqual(images.at(-1),images.at(-2),"untagged draws preserve pixels without reuse");
+  const beforeResize=reads;
+  canvas.width=5;
+  render(3);
+  assert.equal(images.at(-1).length,5*3*4);
+  assert.ok(reads>beforeResize);
+});
+
+test("million-cell minimap reuses sampled raster over ten warm viewport redraws", async () => {
+  const {MacroMinimap}=await import("../dist/render/mipmap_renderer.js");
+  const {THEMES}=await import("../dist/render/palette.js");
+  let reads=0,images=0,strokes=0;
+  const counted=values=>new Proxy(values,{get(target,key){
+    if(typeof key==="string"&&/^[0-9]+$/.test(key))reads++;
+    return target[key];
+  }});
+  const kinds=counted(new Uint8Array(1000000));
+  const heat=counted(new Uint8Array(1000000));
+  const ctx={
+    createImageData:(width,height)=>({width,height,data:new Uint8ClampedArray(width*height*4)}),
+    putImageData:()=>{images++;},strokeRect:()=>{strokes++;},
+  };
+  const m=new MacroMinimap({width:240,height:240,getContext:()=>ctx});
+  const render=offset=>m.render(1000,1000,0,0,1000,1000,kinds,heat,
+    offset,offset,offset+100,offset+100,true,THEMES.obsidian,18);
+  render(0);
+  const cold=reads;
+  assert.ok(cold>100000);
+  for(let i=1;i<=10;i++)render(i);
+  assert.equal(reads,cold);
+  assert.equal(images,11);
+  assert.equal(strokes,11);
+  console.log("Minimap sampled-plane reads: "+cold+" cold, "+(reads-cold)+" across ten warm redraws; 11 viewport strokes");
+});

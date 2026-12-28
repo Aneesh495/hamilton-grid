@@ -488,6 +488,7 @@ export class HamiltonApp {
         this.viewMaxY,
         this.showHeatmap,
         palette,
+        snap.requestId,
       );
     }
   }
