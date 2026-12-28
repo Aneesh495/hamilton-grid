@@ -505,3 +505,40 @@ test("million-cell worker records actual cold and warm certificate phases", asyn
       noTransferOrDraw:true}));
   }finally{delete globalThis.self;}
 });
+
+
+test("public browser certificate rejects corrupted derived tables", async () => {
+  const {CycleTable}=await import("../dist/sim/cycle.js");
+  const table=CycleTable.build(8,8,false,"comb_horizontal"),raw=table.cycle;
+  assert.equal(table.verifyCertificate().valid,true);
+  // Geometry is unchanged but rank and turn tables are part of the usable proof.
+  const oldRank=table.rank[raw[2]];
+  table.rank[raw[2]]=oldRank+1;
+  const rankAccepted=table.verifyCertificate().valid;
+  table.rank[raw[2]]=oldRank;
+  const oldDir=table.nextDir[raw[3]];
+  table.nextDir[raw[3]]=(oldDir+1)%4;
+  const dirAccepted=table.verifyCertificate().valid;
+  table.nextDir[raw[3]]=oldDir;
+  assert.deepEqual([rankAccepted,dirAccepted],[false,false],"derived table corruption cannot certify navigation");
+  assert.equal(table.verifyCertificate().valid,true);
+  assert.equal(table.verifyCertificate().rankConsistent,true);
+  assert.equal(table.verifyCertificate().dirTableConsistent,true);
+});
+
+test("public browser certificate rejects malformed supplied sequence without throwing", async () => {
+  const {CycleTable}=await import("../dist/sim/cycle.js");
+  const raw=CycleTable.build(8,8,false,"comb_horizontal").cycle;
+  const independentDigest=(xs)=>{let h=0xcbf29ce484222325n;for(const x of xs)h=BigInt.asUintN(64,(h^BigInt(x))*0x1000000001b3n);return h.toString(16).padStart(16,"0");};
+  for(const sequence of [raw.slice(0,63),Uint32Array.from([...raw,0]),Uint32Array.of(),Uint32Array.from([...raw.slice(0,63),64])]){
+    const invalid=CycleTable.fromCycleArray(8,8,false,"comb_horizontal",sequence).verifyCertificate();
+    assert.equal(invalid.valid,false);
+    assert.equal(invalid.isBijective,false);
+    assert.equal(invalid.solvability,"heuristic_search_only");
+    assert.equal(invalid.digestHex,independentDigest(sequence),"digest must cover exactly supplied cells");
+    assert.ok(invalid.errors.length>0);
+  }
+  const degenerate=CycleTable.fromCycleArray(1,2,false,"comb_horizontal",Uint32Array.of(0,1)).verifyCertificate();
+  assert.equal(degenerate.valid,false);
+  assert.equal(degenerate.digestHex,"0000000000000000");
+});

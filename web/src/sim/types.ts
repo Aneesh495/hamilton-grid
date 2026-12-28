@@ -174,6 +174,8 @@ export interface CycleCertificateInfo {
   isBijective: boolean;
   isAdjacent: boolean;
   closureAdjacent: boolean;
+  rankConsistent: boolean;
+  dirTableConsistent: boolean;
   digestHex: string;
   valid: boolean;
   solvability: string;

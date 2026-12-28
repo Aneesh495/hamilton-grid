@@ -873,6 +873,8 @@ export class HamiltonEngine {
       isBijective: false,
       isAdjacent: false,
       closureAdjacent: false,
+      rankConsistent: false,
+      dirTableConsistent: false,
       digestHex: "0000000000000000",
       valid: false,
       solvability:
