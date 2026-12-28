@@ -130,13 +130,13 @@ pub fn run_soak(
 
     let elapsed_secs = mono_start.elapsed().as_secs_f64();
     let wall_end_utc = unix_epoch_secs_f64();
-    let full_24h_satisfied = elapsed_secs >= 86_400.0 && deaths_collection == 0 && deaths_avoid == 0;
     let pilot_passed = deaths_collection == 0
         && deaths_avoid == 0
         && resets_collection == 0
         && resets_avoid == 0
         && sim_col.tick > 0
         && sim_avoid.tick > 0;
+    let full_24h_satisfied = full_24h_gate(duration_secs, elapsed_secs, deaths_collection, deaths_avoid, pilot_passed);
 
     write_atomic_bytes(
         &out_dir.join("collection_latest.hgckpt"),
@@ -203,4 +203,41 @@ fn unix_epoch_secs_f64() -> f64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs_f64())
         .unwrap_or(0.0)
+}
+
+
+// Extract the current qualification predicate without changing its behavior,
+// so the original gap can be exercised without waiting 24 hours.
+fn full_24h_gate(
+    _requested: u64,
+    elapsed: f64,
+    collection_deaths: u64,
+    avoid_deaths: u64,
+    _pilot_passed: bool,
+) -> bool {
+    elapsed >= 86_400.0 && collection_deaths == 0 && avoid_deaths == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_gate_requires_uninterrupted_progress_in_both_variants() {
+        assert!(full_24h_gate(86_400, 86_400.0, 0, 0, true));
+        assert!(!full_24h_gate(86_400, 86_400.0, 0, 0, false),
+            "a reset or zero-progress variant is not an uninterrupted full soak");
+        assert!(!full_24h_gate(86_400, 86_400.0, 1, 0, true));
+        assert!(!full_24h_gate(86_400, 86_400.0, 0, 1, true));
+    }
+
+    #[test]
+    fn full_gate_rejects_short_requests_incomplete_runs_and_invalid_clock() {
+        assert!(!full_24h_gate(60, 86_400.0, 0, 0, true));
+        assert!(!full_24h_gate(86_400, 86_399.999, 0, 0, true));
+        assert!(!full_24h_gate(90_000, 86_400.0, 0, 0, true));
+        assert!(!full_24h_gate(86_400, f64::INFINITY, 0, 0, true));
+        assert!(!full_24h_gate(86_400, f64::NAN, 0, 0, true));
+        assert!(full_24h_gate(90_000, 90_001.0, 0, 0, true));
+    }
 }
