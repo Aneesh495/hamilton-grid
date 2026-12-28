@@ -52,6 +52,32 @@ jobs:
           ./target/release/hamilton-grid provenance-audit --out /tmp/hg_ci/prov.json
           rm -rf /tmp/hg_ci
 
+      - name: Execute and independently verify original G02 acceptance evidence
+        run: |
+          mkdir -p /tmp/hg-gate2
+          ./target/release/hamilton-grid acceptance --out-dir /tmp/hg-gate2/bundle --soak-secs 1
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          root = Path("/tmp/hg-gate2")
+          summary = json.loads((root / "bundle/bundle_summary.json").read_text())
+          verify = json.loads((root / "verification_report.json").read_text())
+          neg = json.loads((root / "neg_controls_report.json").read_text())
+          assert summary["gate2_full_fill_passed"] is True
+          assert summary["gate2_canonical_raw_ticks"] == 100_000_000
+          assert verify["canonical_raw_ticks_replayed"] == 100_000_000
+          assert verify["final_board_cells_verified"] == 1_000_000
+          assert verify["passed"] and neg["all_passed"]
+          assert not summary["gate3_24h_soak_passed"]
+          PY
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: original-gate2-evidence-${{ github.event.pull_request.head.sha || github.sha }}
+          path: /tmp/hg-gate2/
+          retention-days: 7
+
       - name: Stage exact native soak runner and checksums
         shell: bash
         run: |
