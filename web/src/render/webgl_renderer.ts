@@ -174,12 +174,36 @@ void main() {
   outColor = vec4(col, 1.0);
 }`;
 
+const UNIFORM_NAMES = [
+  "u_kinds",
+  "u_heat",
+  "u_gridSize",
+  "u_texSize",
+  "u_texOrigin",
+  "u_viewMin",
+  "u_viewMax",
+  "u_canvasSize",
+  "u_showHeatmap",
+  "u_time",
+  "u_bg",
+  "u_grid",
+  "u_body",
+  "u_head",
+  "u_tail",
+  "u_food",
+  "u_obstacle",
+  "u_pickup",
+  "u_hazard",
+] as const;
+type UniformName = typeof UNIFORM_NAMES[number];
+
 export class WebGL2GridRenderer {
   private readonly gl: WebGL2RenderingContext;
   private readonly program: WebGLProgram;
   private readonly vao: WebGLVertexArrayObject;
   private readonly kindTex: WebGLTexture;
   private readonly heatTex: WebGLTexture;
+  private readonly uniforms: Record<UniformName, WebGLUniformLocation | null>;
   private texW = 0;
   private texH = 0;
 
@@ -195,6 +219,8 @@ export class WebGL2GridRenderer {
     this.vao = vao;
     this.kindTex = kindTex;
     this.heatTex = heatTex;
+    // Locations remain stable for the lifetime of this linked program.
+    this.uniforms = Object.fromEntries(UNIFORM_NAMES.map(name => [name, gl.getUniformLocation(program, name)])) as Record<UniformName, WebGLUniformLocation | null>;
   }
 
   static create(canvas: HTMLCanvasElement): WebGL2GridRenderer | null {
@@ -287,26 +313,26 @@ export class WebGL2GridRenderer {
     gl.useProgram(this.program);
     gl.bindVertexArray(this.vao);
 
-    gl.uniform1i(gl.getUniformLocation(this.program, "u_kinds"), 0);
-    gl.uniform1i(gl.getUniformLocation(this.program, "u_heat"), 1);
-    gl.uniform2f(gl.getUniformLocation(this.program, "u_gridSize"), gridW, gridH);
-    gl.uniform2f(gl.getUniformLocation(this.program, "u_texSize"), this.texW, this.texH);
-    gl.uniform2f(gl.getUniformLocation(this.program, "u_texOrigin"), texOriginX, texOriginY);
-    gl.uniform2f(gl.getUniformLocation(this.program, "u_viewMin"), viewMinX, viewMinY);
-    gl.uniform2f(gl.getUniformLocation(this.program, "u_viewMax"), viewMaxX, viewMaxY);
-    gl.uniform2f(gl.getUniformLocation(this.program, "u_canvasSize"), canvasW, canvasH);
-    gl.uniform1f(gl.getUniformLocation(this.program, "u_showHeatmap"), showHeatmap ? 1.0 : 0.0);
-    gl.uniform1f(gl.getUniformLocation(this.program, "u_time"), timeSec);
+    gl.uniform1i(this.uniforms.u_kinds, 0);
+    gl.uniform1i(this.uniforms.u_heat, 1);
+    gl.uniform2f(this.uniforms.u_gridSize, gridW, gridH);
+    gl.uniform2f(this.uniforms.u_texSize, this.texW, this.texH);
+    gl.uniform2f(this.uniforms.u_texOrigin, texOriginX, texOriginY);
+    gl.uniform2f(this.uniforms.u_viewMin, viewMinX, viewMinY);
+    gl.uniform2f(this.uniforms.u_viewMax, viewMaxX, viewMaxY);
+    gl.uniform2f(this.uniforms.u_canvasSize, canvasW, canvasH);
+    gl.uniform1f(this.uniforms.u_showHeatmap, showHeatmap ? 1.0 : 0.0);
+    gl.uniform1f(this.uniforms.u_time, timeSec);
 
-    gl.uniform3fv(gl.getUniformLocation(this.program, "u_bg"), palette.bgRgb);
-    gl.uniform3fv(gl.getUniformLocation(this.program, "u_grid"), palette.gridRgb);
-    gl.uniform3fv(gl.getUniformLocation(this.program, "u_body"), palette.bodyRgb);
-    gl.uniform3fv(gl.getUniformLocation(this.program, "u_head"), palette.headRgb);
-    gl.uniform3fv(gl.getUniformLocation(this.program, "u_tail"), palette.tailRgb);
-    gl.uniform3fv(gl.getUniformLocation(this.program, "u_food"), palette.foodRgb);
-    gl.uniform3fv(gl.getUniformLocation(this.program, "u_obstacle"), palette.obstacleRgb);
-    gl.uniform3fv(gl.getUniformLocation(this.program, "u_pickup"), palette.pickupRgb);
-    gl.uniform3fv(gl.getUniformLocation(this.program, "u_hazard"), palette.hazardRgb);
+    gl.uniform3fv(this.uniforms.u_bg, palette.bgRgb);
+    gl.uniform3fv(this.uniforms.u_grid, palette.gridRgb);
+    gl.uniform3fv(this.uniforms.u_body, palette.bodyRgb);
+    gl.uniform3fv(this.uniforms.u_head, palette.headRgb);
+    gl.uniform3fv(this.uniforms.u_tail, palette.tailRgb);
+    gl.uniform3fv(this.uniforms.u_food, palette.foodRgb);
+    gl.uniform3fv(this.uniforms.u_obstacle, palette.obstacleRgb);
+    gl.uniform3fv(this.uniforms.u_pickup, palette.pickupRgb);
+    gl.uniform3fv(this.uniforms.u_hazard, palette.hazardRgb);
 
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   }
