@@ -129,3 +129,28 @@ mod tests {
         assert!(verify(6, 4, 71, 1).is_err());
     }
 }
+
+
+/// An offline synthetic selection benchmark, not a full-game throughput claim.
+pub fn run_index_bench(width: u32, height: u32, queries: u32, seed: u64, out: &Path) -> Result<(), String> {
+    let rows = hg_core::comb_spawn::benchmark_canonical_index(width, height, queries, seed)?;
+    let results = rows.into_iter().map(|r| json_obj(vec![
+        ("occupied_eighths", JsonValue::Number(r.occupied_eighths as f64)),
+        ("free_cells", JsonValue::Number(r.free_cells as f64)),
+        ("index_bytes", JsonValue::Number(r.index_bytes as f64)),
+        ("queries", JsonValue::Number(r.queries as f64)),
+        ("exact_matches", JsonValue::Number(r.matched as f64)),
+        ("literal_cells_examined", JsonValue::Number(r.literal_cells_examined as f64)),
+        ("indexed_ns_decimal", JsonValue::String(r.indexed_ns.to_string())),
+        ("literal_scan_ns_decimal", JsonValue::String(r.literal_scan_ns.to_string())),
+    ])).collect();
+    let report = json_obj(vec![
+        ("format", JsonValue::String("canonical_index_bench_v1".into())),
+        ("scope", JsonValue::String("synthetic native rank selection only".into())),
+        ("width", JsonValue::Number(width as f64)),
+        ("height", JsonValue::Number(height as f64)),
+        ("seed_decimal", JsonValue::String(seed.to_string())),
+        ("profiles", JsonValue::Array(results)),
+    ]);
+    write_atomic_bytes(out, report.to_pretty_string().as_bytes())
+}
