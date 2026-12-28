@@ -149,3 +149,39 @@ let tested=0,steps=0;
   assert.equal(tested, 396);
   assert.equal(steps, 6480);
 });
+
+
+test("worker snapshot identifies the exact processed input, not merely the next frame", async () => {
+  const messages = [];
+  globalThis.self = {onmessage: null, postMessage: message => messages.push(message)};
+  try {
+    await import("../dist/sim/worker.js?input-ack");
+    const send = data => globalThis.self.onmessage({data});
+    const snap = requestId => {
+      send({type:"snapshot_request",requestId,x0:0,y0:0,vw:8,vh:8,fullGrid:true});
+      return messages.at(-1);
+    };
+    send({type:"init",config:config(),requestId:1});
+    assert.equal(messages.at(-1).requestId,1,"initial snapshot must acknowledge its own request");
+    assert.equal(messages.at(-1).inputAck,null);
+    const prior=snap(2);
+    send({type:"step",count:1,dir:1,inputSeq:7});
+    const applied=snap(3);
+    assert.equal(applied.requestId,3);
+    assert.deepEqual(applied.inputAck,{seq:7,status:"applied",rawTicks:1,resets:0});
+    assert.equal(prior.inputAck,null,"old snapshot cannot acknowledge future input");
+    send({type:"step",count:1,dir:3,inputSeq:8});
+    assert.equal(snap(4).inputAck.status,"rejected","reverse direction was not applied");
+    send({type:"start_action_replay",actions:"R"});
+    send({type:"step",count:1,dir:0,inputSeq:9});
+    assert.equal(snap(5).inputAck.status,"replay","replay overriding a direction is not an applied manual action");
+    send({type:"step",count:100,dir:0});
+    assert.ok(snap(6).telemetry.terminal);
+    send({type:"step",count:1,dir:1,inputSeq:10});
+    assert.equal(snap(7).inputAck.status,"no_step","terminal idle cannot acknowledge an applied input");
+    send({type:"init",config:config(),requestId:8});
+    assert.equal(messages.at(-1).inputAck,null,"restart clears old acknowledgement");
+  } finally {
+    delete globalThis.self;
+  }
+});

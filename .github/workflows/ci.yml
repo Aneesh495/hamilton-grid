@@ -66,5 +66,8 @@ jobs:
       - name: Compile browser WebGL2/Worker TypeScript cleanly
         run: npx --yes -p typescript tsc -p web/tsconfig.json
 
+      - name: Execute compiled browser worker and controller regression tests
+        run: node --test web/tests/runtime-regressions.test.mjs
+
       - name: Enforce documentation formatting and prose policy
         run: python3 scripts/lint_docs.py
