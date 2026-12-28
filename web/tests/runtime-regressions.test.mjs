@@ -367,7 +367,7 @@ test("adaptive heat encoding matches full reference bytes and bounds sparse work
 test("certified browser perimeter avoids all tokens and survives checkpoint restore", async () => {
   const { TsOracleSim } = await import("../dist/sim/oracle.js");
   const expectedHazards = [218,834,578,858,594,590,602,850,454,470,722,90,854,586,202,582,70,846,730,462,74,450,338,466,838,78,82,322];
-  for (const [w,h,len,seed,count] of [[8,8,24,71n,120],[16,12,32,71n,120],[32,32,10,20261213n,28],[64,64,16,71n,120]]) {
+  for (const [w,h,len,seed,count] of [[8,8,24,71n,120],[9,7,6,71n,120],[16,12,32,71n,120],[32,32,10,20261213n,28],[64,64,16,71n,120]]) {
     const cfg={...defaultConfig1000(),width:w,height:h,mode:"total_token_avoid",policy:"token_avoid_certified",
       initialLength:len,seed,growthPerFood:0,nonGrowthPickupCount:0,hazardTokenCount:count};
     const engine=new HamiltonEngine(cfg);
@@ -381,7 +381,8 @@ test("certified browser perimeter avoids all tokens and survives checkpoint rest
     }
     assert.deepEqual(engine.body.toArrayTailToHead(),Array.from({length:len},(_,i)=>literalAt(i)));
     if(w===32)assert.deepEqual(engine.hazards,expectedHazards);
-    const routeInfo=engine.certificateInfo().avoidance;
+    const certificate=engine.certificateInfo(),routeInfo=certificate.avoidance;
+    if(w===9&&h===7)assert.equal(certificate.valid,false,"odd bounded board has no full Hamiltonian cycle");
     assert.ok(routeInfo?.valid,"must certify actual oriented perimeter, not general board cycle");
     assert.equal(routeInfo.routeCells,perimeter);
     const hazards=[...engine.hazards],oracle=new TsOracleSim(engine);

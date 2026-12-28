@@ -197,7 +197,7 @@ mod tests {
 
     #[test]
     fn certified_perimeter_routes_preserve_fixed_body_and_avoid_all_tokens() {
-        for (w,h,len,ticks) in [(8,8,24,1024),(16,12,32,2048),(64,64,16,8192)] {
+        for (w,h,len,ticks) in [(8,8,24,1024),(9,7,6,1024),(16,12,32,2048),(64,64,16,8192)] {
             let (mut sim,route)=build_certified_perimeter_avoid_sim(w,h,len,120,71).unwrap();
             assert_eq!(route.len(),2*(w+h) as usize-4);
             let hazards=sim.hazard_cells.clone();

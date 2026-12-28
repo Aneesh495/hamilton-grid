@@ -240,6 +240,11 @@ try {
     assert.deepEqual(row.body,[...Array(10)].map((_,j)=>literalAt(row.tick+j)).sort((a,b)=>a-b));
   }
   console.log(JSON.stringify({format:"hamilton-grid-browser-perimeter-v1",rows:rows.length,observedRawTicks:rows.at(-1).tick,routeCells:ring,hazards:hazardSet.length,zeroContacts:true,zeroDeaths:true,zeroResets:true,notA24hSoak:true}));
+  // Odd bounded geometry cannot have a Hamiltonian cycle, but its perimeter
+  // is a legitimate fixed-length avoidance route with verifiable headroom.
+  await evaluate("document.getElementById('inp-width').value='9';document.getElementById('inp-height').value='7';document.getElementById('btn-apply-custom').click()");
+  await until(async()=>{const s=await state();return s.tick==="0"&&s.length?.includes("63")&&await evaluate("document.getElementById('inspector-cert-body')?.textContent?.includes('CERTIFIED PERIMETER')");},"odd bounded avoidance perimeter not accepted in real browser",15000);
+  console.log("actual odd 9x7 perimeter accepted without full Hamiltonian claim");
 } finally {
   socket?.close();
   chrome.kill();
