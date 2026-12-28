@@ -1076,7 +1076,7 @@ export class HamiltonEngine {
         if (wx < 0 || wx >= w) continue;
         const src = rowBase + wx;
         kinds[outBase + dx] = occ.kinds[src];
-        const hv = occ.heatmap[src];
+        const hv = occ.heatAt(src);
         if (hv > 0) {
           heat[outBase + dx] = Math.min(255, (Math.log1p(hv) * invLogMax) | 0);
         }

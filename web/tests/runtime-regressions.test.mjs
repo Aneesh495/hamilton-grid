@@ -319,3 +319,46 @@ test("dense heat counters saturate instead of wrapping after repeated head visit
   assert.equal(occ.heatmap[0],0xffffffff,"visited cell must not become cold after counter overflow");
   assert.equal(occ.maxHeat,0xffffffff,"normalization maximum remains representable");
 });
+
+test("adaptive heat encoding matches full reference bytes and bounds sparse work", async () => {
+  const {DenseOccupancy}=await import("../dist/sim/occupancy.js");
+  const Head=2; // CellKind.Head is a compile-time const enum.
+  const reference=occ=>{
+    const heat=new Uint8Array(occ.totalCells);
+    const scale=255/Math.log1p(Math.max(1,occ.maxHeat));
+    for(let i=0;i<heat.length;i++){
+      const v=occ.heatAt(i);
+      if(v>0)heat[i]=Math.min(255,(Math.log1p(v)*scale)|0);
+    }
+    return heat;
+  };
+  const sparse=new DenseOccupancy(1000,1000);
+  assert.equal(sparse.encodeHeatPlane().scannedCells,0);
+  for(let i=0;i<1024;i++){
+    const cell=(i*773)%sparse.totalCells;
+    for(let n=0;n<=i%7;n++)sparse.markSnake(cell,Head);
+  }
+  const sample=sparse.encodeHeatPlane();
+  assert.equal(sample.mode,"sparse");
+  assert.equal(sample.scannedCells,1024);
+  assert.deepEqual(sample.heat,reference(sparse));
+  const oldMs=[],newMs=[];
+  for(let i=0;i<8;i++){
+    const t0=performance.now(), old=reference(sparse),t1=performance.now(), next=sparse.encodeHeatPlane(),t2=performance.now();
+    assert.deepEqual(next.heat,old);
+    oldMs.push(t1-t0);newMs.push(t2-t1);
+  }
+  const median=xs=>[...xs].sort((a,b)=>a-b)[Math.floor(xs.length/2)];
+  console.log("HEAT PLANE PROFILE "+JSON.stringify({cells:sparse.totalCells,visited:1024,
+    referenceScans:sparse.totalCells,indexedScans:sample.scannedCells,referenceMs:median(oldMs),indexedMs:median(newMs)}));
+  const dense=new DenseOccupancy(128,128);
+  const initialBytes=dense.byteSize();
+  for(let i=0;i<2100;i++)dense.markSnake(i,Head);
+  const plane=dense.encodeHeatPlane();
+  assert.equal(plane.mode,"dense");
+  assert.equal(plane.scannedCells,dense.totalCells);
+  assert.deepEqual(plane.heat,reference(dense));
+  assert.ok(dense.byteSize()<initialBytes,"dense fallback releases sparse index memory");
+  const fresh=new DenseOccupancy(128,128);
+  assert.equal(fresh.encodeHeatPlane().scannedCells,0,"new episode begins with fresh index");
+});

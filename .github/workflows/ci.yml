@@ -52,6 +52,22 @@ jobs:
           ./target/release/hamilton-grid provenance-audit --out /tmp/hg_ci/prov.json
           rm -rf /tmp/hg_ci
 
+      - name: Stage exact native soak runner and checksums
+        shell: bash
+        run: |
+          mkdir -p /tmp/hg-soak-runner
+          cp target/release/hamilton-grid /tmp/hg-soak-runner/
+          git rev-parse HEAD > /tmp/hg-soak-runner/SOURCE_COMMIT
+          git rev-parse HEAD^{tree} > /tmp/hg-soak-runner/SOURCE_TREE
+          python3 scripts/check_binary_revision.py /tmp/hg-soak-runner/hamilton-grid "$(git rev-parse HEAD)"
+          (cd /tmp/hg-soak-runner && sha256sum hamilton-grid SOURCE_COMMIT SOURCE_TREE > SHA256SUMS && sha256sum -c SHA256SUMS)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-soak-runner-${{ github.event.pull_request.head.sha || github.sha }}
+          path: /tmp/hg-soak-runner/
+          retention-days: 7
+
   web-typecheck-and-docs-lint:
     name: Browser TypeScript Check & Documentation Style Lint
     runs-on: ubuntu-latest

@@ -91,7 +91,21 @@ try {
   // Observe actual WebGL calls without production instrumentation or synthetic
   // draw timing. Count only calls on the real grid canvas and 1M-byte planes.
   await send("Page.addScriptToEvaluateOnNewDocument",{source:`(() => {
-    const stats=globalThis.hgFrameProbe={draws:0,planeUploads:0,bytes:0,renderer:null,contexts:[],shaderErrors:[]};
+    const stats=globalThis.hgFrameProbe={draws:0,planeUploads:0,bytes:0,renderer:null,contexts:[],shaderErrors:[],
+      heatProfiles:0,heatScanCells:0,heatEncodeMs:0,sparseHeatProfiles:0};
+    const RealWorker=globalThis.Worker;
+    globalThis.Worker=class extends RealWorker{
+      constructor(...args){
+        super(...args);
+        this.addEventListener("message",ev=>{
+          const row=ev.data,p=row?.heatProfile;
+          if(row?.type==="snapshot" && row.gridW===1000 && row.gridH===1000 && p){
+            stats.heatProfiles++;stats.heatScanCells+=p.scannedCells;stats.heatEncodeMs+=p.encodeMs;
+            if(p.mode==="sparse")stats.sparseHeatProfiles++;
+          }
+        });
+      }
+    };
     const canvasProto=HTMLCanvasElement.prototype, originalContext=canvasProto.getContext;
     canvasProto.getContext=function(...args){
       const result=originalContext.apply(this,args);
@@ -156,6 +170,15 @@ try {
     actualWebglDrawsPerSecond:draws/seconds,renderLoopFps:Number.parseFloat(watchHud.fps),
     freshSnapshotsPerSecond:Number.parseFloat(watchHud.fresh),tickStart:watchStart.tick,tickEnd:watchEnd.tick};
   assert.ok(Number.isFinite(watchProfile.freshSnapshotsPerSecond)&&watchProfile.freshSnapshotsPerSecond>0);
+  const heatSamples=watchEnd.heatProfiles-watchStart.heatProfiles;
+  assert.ok(heatSamples>0,"must observe actual worker heat encoder telemetry");
+  const heatScans=watchEnd.heatScanCells-watchStart.heatScanCells;
+  assert.ok(heatScans<=heatSamples*1000000);
+  watchProfile.heatSamples=heatSamples;
+  watchProfile.heatScans=heatScans;
+  watchProfile.heatEncodeMs=watchEnd.heatEncodeMs-watchStart.heatEncodeMs;
+  watchProfile.sparseHeatSamples=watchEnd.sparseHeatProfiles-watchStart.sparseHeatProfiles;
+  assert.ok(watchProfile.sparseHeatSamples>0,"million-cell early watch should use sparse encoder");
   console.log(JSON.stringify({format:"hamilton-grid-million-cell-webgl-profile-v1",...watchProfile}));
   await evaluate("(()=>{const e=document.getElementById('sel-preset');e.value='playable_32x32';e.dispatchEvent(new Event('change',{bubbles:true}));})()");
   await until(async()=>{const s=await state();return s.tick==="0"&&s.length?.includes("1,024")&&s.status==="PAUSED";},"paused manual preset not rendered");

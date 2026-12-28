@@ -44,6 +44,7 @@ export interface WorkerSnapshotPayload {
   kinds: Uint8Array;
   heat: Uint8Array;
   cycleSample: Array<[number, number]>;
+  heatProfile?: { mode: "sparse" | "dense"; scannedCells: number; encodeMs: number };
 }
 
 let engine = new HamiltonEngine(defaultConfig1000());
@@ -99,12 +100,9 @@ function buildSnapshot(x0: number, y0: number, vw: number, vh: number, fullGrid:
   if (fullGrid && engine.occ) {
     const occ = engine.occ;
     const kindsCopy = new Uint8Array(occ.kinds);
-    const heatCopy = new Uint8Array(occ.totalCells);
-    const invLogMax = 255 / Math.log1p(Math.max(1, occ.maxHeat));
-    for (let i = 0; i < occ.totalCells; i++) {
-      const hv = occ.heatmap[i];
-      if (hv > 0) heatCopy[i] = Math.min(255, (Math.log1p(hv) * invLogMax) | 0);
-    }
+    const heatStart = performance.now();
+    const encoded = occ.encodeHeatPlane();
+    const heatProfile = { mode: encoded.mode, scannedCells: encoded.scannedCells, encodeMs: performance.now() - heatStart };
     return {
       type: "snapshot",
       requestId,
@@ -118,7 +116,8 @@ function buildSnapshot(x0: number, y0: number, vw: number, vh: number, fullGrid:
       viewX0: 0,
       viewY0: 0,
       kinds: kindsCopy,
-      heat: heatCopy,
+      heat: encoded.heat,
+      heatProfile,
       cycleSample: [],
     };
   }
