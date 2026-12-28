@@ -67,3 +67,25 @@ fn canonical_window_check_cli_reports_actual_raw_ticks_and_bounds() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), report);
     let _ = std::fs::remove_file(&path);
 }
+
+#[test]
+fn canonical_full_fill_cli_preserves_actual_vs_modeled_accounting() {
+    let path = std::env::temp_dir().join(format!("hg-canonical-fill-{}.json", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let run = Command::new(env!("CARGO_BIN_EXE_hamilton-grid"))
+        .args(["canonical-full-fill", "--width", "6", "--height", "4", "--seed", "71", "--out"])
+        .arg(&path).output().unwrap();
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    let report=std::fs::read_to_string(&path).unwrap();
+    assert!(report.contains("canonical_full_fill_v1"));
+    assert!(report.contains("\"independently_checked_batch_food_events\": \"21\""));
+    assert!(report.contains("\"final_cells_independently_checked\": \"24\""));
+    assert!(report.contains("physical_raw_probe_ticks"));
+    assert!(report.contains("modeled_total_ticks"));
+    let invalid=Command::new(env!("CARGO_BIN_EXE_hamilton-grid"))
+        .args(["canonical-full-fill", "--width", "5", "--height", "5", "--out"])
+        .arg(&path).output().unwrap();
+    assert!(!invalid.status.success());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),report);
+    let _=std::fs::remove_file(path);
+}
