@@ -45,6 +45,22 @@ let tpsWindowStart = performance.now();
 let tpsWindowTicks = 0;
 let measuredTps = 0;
 
+function resetTps(): void {
+  tpsWindowStart = performance.now();
+  tpsWindowTicks = 0;
+  measuredTps = 0;
+}
+
+function refreshTps(): void {
+  const now = performance.now();
+  const dt = now - tpsWindowStart;
+  if (dt >= 250) {
+    measuredTps = (tpsWindowTicks * 1000) / dt;
+    tpsWindowStart = now;
+    tpsWindowTicks = 0;
+  }
+}
+
 function sampleCycleViewport(x0: number, y0: number, vw: number, vh: number): Array<[number, number]> {
   const cyc = engine.cycle;
   if (!cyc) return [];
@@ -66,6 +82,7 @@ function sampleCycleViewport(x0: number, y0: number, vw: number, vh: number): Ar
 }
 
 function buildSnapshot(x0: number, y0: number, vw: number, vh: number, fullGrid: boolean): WorkerSnapshotPayload {
+  refreshTps();
   const cert = engine.certificateInfo();
   const tel = engine.telemetry(measuredTps);
 
@@ -126,9 +143,7 @@ ctx.onmessage = (ev: MessageEvent<WorkerRequest>) => {
         ...msg.config,
         seed: typeof msg.config.seed === "bigint" ? msg.config.seed : BigInt(msg.config.seed),
       });
-      tpsWindowStart = performance.now();
-      tpsWindowTicks = 0;
-      measuredTps = 0;
+      resetTps();
       const snap = buildSnapshot(0, 0, Math.min(80, msg.config.width || 80), Math.min(60, msg.config.height || 60), msg.config.width > 0 && msg.config.width <= 1000);
       ctx.postMessage(snap, [snap.kinds.buffer, snap.heat.buffer]);
       break;
@@ -142,28 +157,25 @@ ctx.onmessage = (ev: MessageEvent<WorkerRequest>) => {
     case "step": {
       const steps = Math.max(1, msg.count | 0);
       const tBefore = performance.now();
+      let executed = 0;
       for (let i = 0; i < steps; i++) {
-        if (replayIdx < replayQueue.length) {
-          engine.step(replayQueue[replayIdx++]);
-        } else {
-          engine.step(msg.dir);
-        }
-        if (engine.terminal !== null && engine.config.mode !== "endless_rerun") {
-          break;
-        }
-        // Guard worker responsiveness: cap single synchronous burst at 35ms
-        if ((i & 4095) === 4095 && performance.now() - tBefore > 35) {
-          break;
-        }
+        if (engine.terminal !== null && engine.config.mode !== "endless_rerun") break;
+        const before = engine.rawTicks;
+        const priorResets = engine.resets;
+        const fromReplay = replayIdx < replayQueue.length;
+        engine.step(fromReplay ? replayQueue[replayIdx] : msg.dir);
+        // Raw ticks are per episode and restart from zero on rerun.
+        const advanced = engine.resets === priorResets ? engine.rawTicks - before : engine.rawTicks;
+        executed += advanced;
+        if (fromReplay && advanced > 0) replayIdx++;
+        // A terminal no-op (including a full-board rerun) must not spin.
+        if (advanced === 0 || (engine.terminal !== null && engine.config.mode !== "endless_rerun")) break;
+        // Bound the time between responsiveness polls, not the duration
+        // of a single inherently expensive simulation step.
+        if ((i & 63) === 63 && performance.now() - tBefore >= 35) break;
       }
-      tpsWindowTicks += steps;
-      const now = performance.now();
-      const dt = now - tpsWindowStart;
-      if (dt >= 250) {
-        measuredTps = (tpsWindowTicks * 1000) / dt;
-        tpsWindowStart = now;
-        tpsWindowTicks = 0;
-      }
+      tpsWindowTicks += executed;
+      refreshTps();
       break;
     }
 
@@ -181,6 +193,9 @@ ctx.onmessage = (ev: MessageEvent<WorkerRequest>) => {
 
     case "restore_ckpt": {
       engine.restoreCheckpoint(msg.ckpt);
+      replayQueue = [];
+      replayIdx = 0;
+      resetTps();
       const snap = buildSnapshot(0, 0, Math.min(80, engine.config.width), Math.min(60, engine.config.height), true);
       ctx.postMessage(snap, [snap.kinds.buffer, snap.heat.buffer]);
       break;

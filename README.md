@@ -190,3 +190,18 @@ restores the complete state every two million physical steps and at completion.
 Near-full victory may occur before the per-window limit. The report gives
 separate starting and ending modeled ticks, observed raw movement and memory
 and wall-clock measurements; this is not a real-time no-growth soak.
+
+### Browser worker runtime regression checks
+
+After installing the local TypeScript dependency with `npm --prefix web install`,
+run `make web-test` (also included in `make test`) or `npm --prefix web test`.
+The deterministic runtime suite tests the compiled engine and worker message
+handler: reinitializing an endless episode must move the fresh body, and requested
+steps, terminal no-ops, and truncated worker bursts must not inflate actual TPS.
+Checkpoint restoration clears the prior timing window and pending replay.
+
+For a separate real-browser Worker probe, install Playwright and its Chromium
+browser, then use `npm --prefix web run test:browser`. An existing installation
+may be selected with `HG_PLAYWRIGHT_MODULE` and `HG_CHROME_BIN`. The browser
+probe checks a real worker and ordinary browser timing; it is distinct from
+the deterministic Node runtime suite and the hosted TypeScript check.
