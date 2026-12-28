@@ -3,7 +3,7 @@
 //! variants on certified layouts, exact monotonic + UTC observer clocks, heartbeat
 //! telemetry, atomic resume checkpoints, and zero-death/reset verification.
 
-use hg_core::{DenseSim, GameMode, SimConfig, TerminalReason};
+use hg_core::{DenseSim, DifferentialAuditor, GameMode, SimConfig, TerminalReason};
 use hg_cycle::{
     build_certified_token_avoid_sim, choose_certified_shortcut_dir, choose_token_avoid_dir,
     CyclePattern, CycleTable, ShortcutConfig,
@@ -31,6 +31,7 @@ pub fn run_soak(
     let mut sim_col = DenseSim::with_initial_body(cfg_col, &ib_col, id_col, true)
         .map_err(|e| format!("{}", e))?;
     let sc_cfg = ShortcutConfig::default();
+    let mut collection_audit = DifferentialAuditor::from_dense(&sim_col).map_err(|e|e.to_string())?;
 
     // Variant B: Certified TotalTokenAvoid zero-contact avoidance (fixed length 16 on 64x64 with 120 tokens)
     let (mut sim_avoid, cycle_avoid) = build_certified_token_avoid_sim(64, 64, 16, 120, seed + 1)?;
@@ -68,7 +69,7 @@ pub fn run_soak(
 
         // Step Collection variant
         let d_col = choose_certified_shortcut_dir(&sim_col, &cycle_col, &sc_cfg).dir;
-        let out_col = sim_col.step(d_col);
+        let out_col = collection_audit.audit_step(&mut sim_col, d_col)?;
         if let Some(term) = out_col.terminal {
             if term.is_death() {
                 deaths_collection += 1;
@@ -79,6 +80,7 @@ pub fn run_soak(
             cfg.seed = cfg.seed.wrapping_add(1);
             sim_col = DenseSim::with_initial_body(cfg, &ib, id, true)
                 .map_err(|e| format!("{}", e))?;
+            collection_audit = DifferentialAuditor::from_dense(&sim_col).map_err(|e|e.to_string())?;
         }
 
         // Step Zero-Contact Avoidance variant
@@ -117,6 +119,7 @@ pub fn run_soak(
                     ("monotonic_elapsed_secs", JsonValue::Number(elapsed_s)),
                     ("observer_utc_secs", JsonValue::Number(utc_s)),
                     ("collection_ticks", JsonValue::Number(sim_col.tick as f64)),
+                    ("collection_oracle_steps", JsonValue::Number(collection_audit.steps_audited as f64)),
                     ("collection_foods", JsonValue::Number(sim_col.foods_eaten as f64)),
                     ("collection_pickups", JsonValue::Number(sim_col.pickups_eaten as f64)),
                     ("collection_deaths", JsonValue::Number(deaths_collection as f64)),
@@ -135,6 +138,7 @@ pub fn run_soak(
         && resets_collection == 0
         && resets_avoid == 0
         && sim_col.tick > 0
+        && collection_audit.steps_audited == sim_col.tick
         && sim_avoid.tick > 0;
     let full_24h_satisfied = full_24h_gate(duration_secs, elapsed_secs, deaths_collection, deaths_avoid, pilot_passed);
 
@@ -160,6 +164,7 @@ pub fn run_soak(
                 ("board", JsonValue::String("64x64".to_string())),
                 ("fixed_length", JsonValue::Number(sim_col.body.len() as f64)),
                 ("ticks", JsonValue::Number(sim_col.tick as f64)),
+                ("oracle_steps", JsonValue::Number(collection_audit.steps_audited as f64)),
                 ("foods_eaten", JsonValue::Number(sim_col.foods_eaten as f64)),
                 ("pickups_eaten", JsonValue::Number(sim_col.pickups_eaten as f64)),
                 ("deaths", JsonValue::Number(deaths_collection as f64)),
@@ -264,6 +269,9 @@ mod tests {
         let baseline = audit_soak_directory(&path);
         assert!(baseline.passed && !baseline.full_24h_satisfied, "{}", baseline.reason);
         assert!(baseline.heartbeat_count > 0);
+        let collection = report.get("collection_variant").unwrap();
+        assert_eq!(collection.get("oracle_steps").and_then(|v|v.as_u64()),
+            collection.get("ticks").and_then(|v|v.as_u64()));
         let report_path = path.join("soak_report.json");
         let replace = |value: &JsonValue| write_atomic_bytes(&report_path, value.to_pretty_string().as_bytes()).unwrap();
 
@@ -305,6 +313,15 @@ mod tests {
         }
         replace(&bad);
         assert!(!audit_soak_directory(&path).passed, "zero progress heartbeat cannot support a successful soak");
+
+        let mut bad = report.clone();
+        if let JsonValue::Object(root) = &mut bad {
+            if let Some(JsonValue::Object(col)) = root.get_mut("collection_variant") {
+                col.insert("oracle_steps".into(), JsonValue::Number(0.0));
+            }
+        }
+        replace(&bad);
+        assert!(!audit_soak_directory(&path).passed, "missing scalar replay progress cannot satisfy the soak");
 
         replace(&report);
         let collection = path.join("collection_latest.hgckpt");
