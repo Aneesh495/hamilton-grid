@@ -4,6 +4,7 @@ mod analyze_cmd;
 mod bench;
 mod campaign;
 mod canonical_check;
+mod canonical_window;
 mod cli;
 mod cycle_test;
 mod docs_sync;
@@ -75,6 +76,8 @@ fn main() -> ExitCode {
             canonical_check::run(width, height, seed, max_ticks, Path::new(&out)),
         Command::CanonicalIndexBench { width, height, queries, seed, out } =>
             canonical_check::run_index_bench(width, height, queries, seed, Path::new(&out)),
+        Command::CanonicalWindowCheck { width, height, ticks, seed, out } =>
+            canonical_window::run(width, height, ticks, seed, Path::new(&out)),
         Command::Bench { out, seed } => bench::run_bench(Path::new(&out), seed).map(|_| ()),
         Command::Soak {
             duration_secs,

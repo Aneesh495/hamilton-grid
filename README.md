@@ -45,6 +45,20 @@ examined cells and measured selection nanoseconds. Dimensions are bounded to
 selection microbenchmark, not measured raw game tick throughput or full-fill
 acceptance.
 
+### Independently checked raw movement windows
+
+```sh
+cargo run --release -p hg-cli -- canonical-window-check --width 1000 --height 1000 --ticks 50000 --seed 71 --out evidence/canonical_window_check.json
+```
+
+This separate native workload builds a literal recreational game cycle and
+runs real raw movement at three occupancy levels for legacy and indexed
+profiles. Food remains outside the checked window. Each step independently
+checks the expected head, vacated tail, counters and occupancy, and the final
+body and entire board are reconciled. Timing includes these checks, and the
+report distinguishes requested from actual bounded ticks. It is not a
+full-fill, growth benchmark or an estimate of unaudited engine throughput.
+
 ## Visual Showcase
 
 ### 1000 x 1000 Showcase & Live Telemetry (WebGL2 + Canvas2D Overlays)

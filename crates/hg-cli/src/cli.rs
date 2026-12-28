@@ -29,6 +29,13 @@ pub enum Command {
         seed: u64,
         out: String,
     },
+    CanonicalWindowCheck {
+        width: u32,
+        height: u32,
+        ticks: u64,
+        seed: u64,
+        out: String,
+    },
     Bench {
         out: String,
         seed: u64,
@@ -170,6 +177,13 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
             queries: parse_u32(&kv, "queries", 32)?,
             seed: parse_u64(&kv, "seed", 20261213)?,
             out: kv.get("out").cloned().unwrap_or_else(|| "evidence/canonical_index_bench.json".to_string()),
+        }),
+        "canonical-window-check" => Ok(Command::CanonicalWindowCheck {
+            width: parse_u32(&kv, "width", 1000)?,
+            height: parse_u32(&kv, "height", 1000)?,
+            ticks: parse_u64(&kv, "ticks", 50_000)?,
+            seed: parse_u64(&kv, "seed", 20261213)?,
+            out: kv.get("out").cloned().unwrap_or_else(|| "evidence/canonical_window_check.json".to_string()),
         }),
         "bench" => Ok(Command::Bench {
             out: kv
@@ -368,6 +382,7 @@ Usage:
   hamilton-grid full-fill [--width N] [--height N] [--seed S] [--pattern P] [--out-dir DIR]
   hamilton-grid canonical-check [--width N] [--height N] [--seed S] [--max-ticks N] [--out FILE]
   hamilton-grid canonical-index-bench [--width N] [--height N] [--queries N] [--seed S] [--out FILE]
+  hamilton-grid canonical-window-check [--width N] [--height N] [--ticks N] [--seed S] [--out FILE]
   hamilton-grid bench [--out PATH] [--seed S]
   hamilton-grid soak [--duration-secs N] [--seed S] [--out-dir DIR]
   hamilton-grid acceptance [--out-dir DIR] [--soak-secs N]
