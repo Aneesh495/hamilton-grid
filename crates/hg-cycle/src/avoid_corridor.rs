@@ -118,3 +118,27 @@ pub fn default_certified_avoid_cycle(width: u32, height: u32) -> Result<CycleTab
     CycleTable::build(width, height, false, CyclePattern::CombHorizontal)
         .map_err(|e| format!("{}", e))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reachable_tree_is_not_a_closed_avoidance_certificate() {
+        let mut cfg = hg_core::SimConfig::no_growth_board(4,4,11,0);
+        cfg.mode=hg_core::GameMode::TotalTokenAvoid;
+        cfg.initial_length=2;
+        cfg.non_growth_pickup_count=0;
+        let mut sim=hg_core::DenseSim::with_initial_body_empty(cfg,&[0,1],hg_core::Dir::Right,false).unwrap();
+        let free=[0,1,2,3,7,11,15];
+        for cell in 0..16 {
+            if !free.contains(&cell) {
+                sim.occ.place_item(cell,hg_core::CellKind::Hazard);
+                sim.hazard_cells.push(cell);
+            }
+        }
+        let cycle=CycleTable::build(4,4,false,CyclePattern::CombHorizontal).unwrap();
+        assert_eq!(verify_hazard_free_bypass_loop(&sim,&cycle),0,
+            "reachable cells do not establish a closed cycle");
+    }
+}
