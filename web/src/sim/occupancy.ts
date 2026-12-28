@@ -127,7 +127,12 @@ export class DenseOccupancy {
   readonly snakeMask: Uint8Array;
   readonly obstacleMask: Uint8Array;
   readonly freePool: SwapFreePool;
-  readonly heatmap: Uint32Array;
+  private readonly heatmap: Uint32Array;
+  // Keep a sparse index only while at most one eighth of the board is hot.
+  // After that the dense sequential scan has bounded, predictable overhead.
+  private hotCells: Uint32Array | null;
+  private hotCount = 0;
+  private readonly hotLimit: number;
   snakeCount = 0;
   obstacleCount = 0;
   maxHeat = 1;
@@ -141,6 +146,8 @@ export class DenseOccupancy {
     this.obstacleMask = new Uint8Array(this.totalCells);
     this.freePool = new SwapFreePool(this.totalCells);
     this.heatmap = new Uint32Array(this.totalCells);
+    this.hotLimit = Math.max(1, Math.floor(this.totalCells / 8));
+    this.hotCells = new Uint32Array(Math.min(1024, this.hotLimit));
   }
 
   playableCells(): number {
@@ -167,9 +174,24 @@ export class DenseOccupancy {
       this.freePool.remove(cell);
     }
     if (kind === CellKind.Head) {
-      const nv = this.heatmap[cell] + 1;
+      const prior = this.heatmap[cell];
+      // Saturation preserves the monotone hot-cell invariant.
+      const nv = Math.min(0xffffffff, prior + 1);
       this.heatmap[cell] = nv;
       if (nv > this.maxHeat) this.maxHeat = nv;
+      if (prior === 0 && this.hotCells !== null) {
+        if (this.hotCount >= this.hotLimit) {
+          this.hotCells = null;
+          this.hotCount = 0;
+        } else {
+          if (this.hotCount === this.hotCells.length) {
+            const grown = new Uint32Array(Math.min(this.hotLimit, this.hotCells.length * 2));
+            grown.set(this.hotCells);
+            this.hotCells = grown;
+          }
+          this.hotCells[this.hotCount++] = cell;
+        }
+      }
     }
   }
 
@@ -204,13 +226,35 @@ export class DenseOccupancy {
     this.freePool.insert(cell);
   }
 
+  heatAt(cell: number): number {
+    return this.heatmap[cell];
+  }
+
+  encodeHeatPlane(): { heat: Uint8Array; scannedCells: number; mode: "sparse" | "dense" } {
+    // A new transferable plane is required each time: the worker gives
+    // ownership of its bytes to the main thread.
+    const heat = new Uint8Array(this.totalCells);
+    const invLogMax = 255 / Math.log1p(Math.max(1, this.maxHeat));
+    const encode = (cell: number): void => {
+      const value = this.heatmap[cell];
+      if (value > 0) heat[cell] = Math.min(255, (Math.log1p(value) * invLogMax) | 0);
+    };
+    if (this.hotCells !== null) {
+      for (let i = 0; i < this.hotCount; i++) encode(this.hotCells[i]);
+      return { heat, scannedCells: this.hotCount, mode: "sparse" };
+    }
+    for (let i = 0; i < this.totalCells; i++) encode(i);
+    return { heat, scannedCells: this.totalCells, mode: "dense" };
+  }
+
   byteSize(): number {
     return (
       this.kinds.byteLength +
       this.snakeMask.byteLength +
       this.obstacleMask.byteLength +
       this.freePool.byteSize() +
-      this.heatmap.byteLength
+      this.heatmap.byteLength +
+      (this.hotCells?.byteLength ?? 0)
     );
   }
 }

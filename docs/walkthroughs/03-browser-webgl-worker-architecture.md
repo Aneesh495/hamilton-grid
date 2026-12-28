@@ -19,6 +19,10 @@ Two co-located `<canvas>` elements inside `#canvas-stage` (`web/index.html`) sep
    - `renderCycleDecompositionOverlay` (`web/src/render/cycle_decomposition.ts`) & `renderZoomedCycleChevrons` (`web/src/render/cycle_arrows.ts`): draw checkerboard parity shading, `2x2` super-cell grid lines, and edge flow arrowheads.
    - `renderShortcutRibbons` (`web/src/render/shortcut_ribbon.ts`) & `renderQuadtreeBlockOverlay` (`web/src/render/quadtree_hud.ts`): draw Bezier jump arcs (`+delta` badges) and active `16x16` block boundaries.
 
+The worker maintains a bounded index of visited dense heat cells while at most one eighth of the board is hot. Each snapshot owns a new transferable byte plane (no stale detached buffers). Sparse mode converts exactly the indexed visited cells; dense mode releases the index and scans the entire array. Visit counts saturate at the Uint32 limit rather than wrapping to cold, and byte accounting includes the sparse index. The actual browser profile records worker heat-encoding time and examined cells independently from WebGL draws; it does not measure GPU execution completion.
+
+A successful native CI run retains a source-commit/tree-bound Linux soak-runner binary and checksum manifest for independently managed uninterrupted observation. A downloaded runner or short smoke test is not a 24-hour soak result.
+
 The HUD separates render-loop FPS from fresh drawn snapshots per second. A repeated RAF of the same request ID is not a fresh snapshot, and neither rate claims physical display presentation. Restart and restore reset both measurement windows and cached texture identity. The full-grid pair contains 2,000,000 texture bytes; avoiding 99 duplicate uploads across 100 redraws eliminates 198,000,000 bytes of redundant upload calls in that deterministic workload, not a claim about actual GPU bus traffic.
 
 ## Step 3: Interactive Bridge Endpoints
