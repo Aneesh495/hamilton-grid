@@ -96,8 +96,8 @@ test("dense checkpoint replacement clears sparse episode state", () => {
   const target = new HamiltonEngine({ ...config("infinite_arena"), topology: "infinite_chunked", width: 0, height: 0 });
   target.step(1);
   target.restoreCheckpoint(saved);
-  assert.equal(target.sparseMap, null);
-  assert.equal(target.sparseBody, null);
+  assert.ok(target.sparseMap === null, "old sparse map survived dense restore");
+  assert.ok(target.sparseBody === null, "old sparse body survived dense restore");
   assert.equal(target.sparseOccupied.size, 0);
   assert.equal(target.sparseFood, null);
   assert.deepEqual(target.exportCheckpoint(), saved);
@@ -126,4 +126,26 @@ test("invalid dense checkpoint is rejected without changing the active episode",
   control.restoreCheckpoint(saved);
   assert.deepEqual(engine.step(1), control.step(1));
   assert.deepEqual(engine.exportCheckpoint(), control.exportCheckpoint());
+});
+
+test("finite checkpoint continuation agrees across all three RNGs and four modes", () => {
+let tested=0,steps=0;
+  for(const size of [4,8,12]) for(const mode of ["finite_standard","endless_rerun","endless_no_growth","total_token_avoid"]) for(const rngKind of ["splitmix64","pcg32","xoroshiro256pp"]) {
+   const cfg={...defaultConfig1000(),width:size,height:size,mode,rngKind,seed:132n,initialLength:3,policy:"pure_cycle",obstaclePreset:"none",nonGrowthPickupCount:mode==="endless_no_growth"?2:0,hazardTokenCount:0};
+   const src=new HamiltonEngine(cfg);
+   for(let i=0;i<180;i++) {
+    if(i%17===0) {
+     const saved=src.exportCheckpoint();
+     const target=new HamiltonEngine({...cfg,width:0,height:0,topology:"infinite_chunked",mode:"infinite_arena"});
+     target.restoreCheckpoint(saved);
+     assert.deepEqual(target.exportCheckpoint(),saved);
+     const a=src.step(),b=target.step();
+     assert.deepEqual(b,a);
+     assert.deepEqual(target.exportCheckpoint(),src.exportCheckpoint());
+     tested++;steps++;
+    } else {src.step();steps++;}
+   }
+  }
+  assert.equal(tested, 396);
+  assert.equal(steps, 6480);
 });

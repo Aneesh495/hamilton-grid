@@ -54,9 +54,11 @@ function validateDenseCheckpoint(ckpt: SimCheckpointJson): void {
       !integer(ckpt.currentDir) || ckpt.currentDir > 3) fail("tick or direction");
   if (ckpt.terminal !== null && !["victory_full_board", "collision_wall", "collision_self",
       "collision_obstacle", "collision_hazard", "tick_budget_reached", "no_free_spawn", "user_abort"].includes(ckpt.terminal)) fail("terminal status");
-  const wordCount = cfg.rngKind === "splitmix64" ? 1 : cfg.rngKind === "pcg32" ? 2 : 4;
-  if (!Array.isArray(ckpt.rngWordsHex) || ckpt.rngWordsHex.length !== wordCount ||
+  // HG_WEB_CKPT_V1 always stores four words, padding unused RNG slots.
+  if (!Array.isArray(ckpt.rngWordsHex) || ckpt.rngWordsHex.length !== 4 ||
       !ckpt.rngWordsHex.every(hex)) fail("RNG state");
+  const usedWords = cfg.rngKind === "splitmix64" ? 1 : cfg.rngKind === "pcg32" ? 2 : 4;
+  if (ckpt.rngWordsHex.slice(usedWords).some(w => BigInt("0x" + w) !== 0n)) fail("RNG padding");
   if (cfg.rngKind === "xoroshiro256pp" && ckpt.rngWordsHex.every(w => BigInt("0x" + w) === 0n)) fail("zero RNG state");
   if (cfg.rngKind === "pcg32" && (BigInt("0x" + ckpt.rngWordsHex[1]) & 1n) === 0n) fail("RNG increment");
   const occupied = new Uint8Array(total);
