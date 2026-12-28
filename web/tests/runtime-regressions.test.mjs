@@ -244,7 +244,7 @@ test("real controller frame loop bounds worker queue and samples only a drawn ac
     const prior={inputAck:null,requestId:0};
     Object.assign(app,{exchange:new FrameExchange(), config:config(), running:true,stepsPerFrame:250,
       viewMinX:0,viewMinY:0,viewMaxX:8,viewMaxY:8,fpsCounterFrames:0,
-      fpsWindowStart:100,measuredFps:60,latestSnap:prior,
+      fpsWindowStart:100,measuredFps:60,fpsCounterSnapshots:0,lastDrawnRequestId:undefined,measuredSnapshotFps:0,latestSnap:prior,
       postWorker:req=>posted.push(req),drawFrame:snap=>drawn.push(snap),updateLatencyHud:()=>{}});
     app.exchange.queueInput(100,1);
     now=101;
@@ -254,6 +254,7 @@ test("real controller frame loop bounds worker queue and samples only a drawn ac
     assert.equal(app.exchange.latencyMs,null);
     for(let i=0;i<100;i++){now++;app.frameLoop(now);}
     assert.equal(posted.length,2,"no queued auto steps while one snapshot is outstanding");
+    assert.equal(app.fpsCounterSnapshots,1,"100 repeated RAFs count one identified snapshot");
     app.handleWorkerMessage({type:"snapshot",requestId:999,inputAck:{seq:posted[0].inputSeq,status:"applied"}});
     assert.equal(app.latestSnap,prior);
     const id=posted[1].requestId;
@@ -262,6 +263,7 @@ test("real controller frame loop bounds worker queue and samples only a drawn ac
     app.latestSnap=actual;
     now=220;app.frameLoop(now);
     assert.equal(drawn.at(-1),actual);
+    assert.equal(app.fpsCounterSnapshots,2,"newly drawn request is counted exactly once");
     assert.equal(app.exchange.latencyMs,120);
     assert.equal(posted.length,4);
     assert.equal(posted[2].count,250,"ordinary watch stepping resumes after acknowledgement");
@@ -270,4 +272,37 @@ test("real controller frame loop bounds worker queue and samples only a drawn ac
     globalThis.requestAnimationFrame=savedRAF;
     globalThis.performance=savedPerf;
   }
+});
+
+test("actual WebGL controller uploads immutable snapshot once across 100 draws", async () => {
+  const savedWindow=globalThis.window;
+  globalThis.window={addEventListener(){}};
+  try {
+    const {HamiltonApp}=await import("../dist/ui/app.js");
+    const app=Object.create(HamiltonApp.prototype);
+    const uploads=[],renders=[];
+    Object.assign(app,{config:config(),themeId:"midnight",baseCanvas:{width:640,height:480},
+      overlayCanvas:{getContext:()=>null},glRenderer:{uploadGrid:(...args)=>uploads.push(args),
+        render:(...args)=>renders.push(args)},viewMinX:0,viewMinY:0,viewMaxX:8,viewMaxY:8});
+    const snapshot=requestId=>({requestId,gridW:8,gridH:8,viewX0:0,viewY0:0,
+      kinds:new Uint8Array(64),heat:new Uint8Array(64)});
+    const a=snapshot(1);
+    for(let i=0;i<100;i++) app.drawFrame(a,i/60);
+    assert.equal(uploads.length,1,"unchanged snapshot must not reupload both texture planes");
+    assert.equal(renders.length,100,"animation and viewport redraw must continue");
+    const b=snapshot(2);
+    app.drawFrame(b,2);
+    assert.equal(uploads.length,2);
+    const unknown=snapshot(undefined);
+    app.drawFrame(unknown,3);
+    app.drawFrame(unknown,4);
+    assert.equal(uploads.length,4,"unknown identity must never reuse texture contents");
+    app.updateFrameRateHud=()=>{};
+    app.resetFrameMetrics();
+    assert.equal(app.lastUploadedRequestId,undefined);
+    assert.equal(app.lastDrawnRequestId,undefined);
+    assert.equal(app.measuredSnapshotFps,0);
+    app.drawFrame(b,5);
+    assert.equal(uploads.length,5,"lifecycle reset cannot reuse previous texture");
+  } finally {globalThis.window=savedWindow;}
 });

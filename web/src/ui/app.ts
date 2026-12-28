@@ -91,8 +91,12 @@ export class HamiltonApp {
   private lastTerminal: string | null = null;
 
   private fpsCounterFrames = 0;
+  private fpsCounterSnapshots = 0;
   private fpsWindowStart = performance.now();
-  private measuredFps = 60;
+  private measuredFps = 0;
+  private measuredSnapshotFps = 0;
+  private lastDrawnRequestId: number | undefined;
+  private lastUploadedRequestId: number | undefined;
 
   constructor() {
     this.baseCanvas = document.getElementById("grid-canvas") as HTMLCanvasElement;
@@ -273,18 +277,26 @@ export class HamiltonApp {
 
   private frameLoop(ts: number): void {
     this.fpsCounterFrames += 1;
-    const elapsedFps = ts - this.fpsWindowStart;
-    if (elapsedFps >= 400) {
-      this.measuredFps = (this.fpsCounterFrames * 1000) / elapsedFps;
-      this.fpsCounterFrames = 0;
-      this.fpsWindowStart = ts;
-    }
 
     // Render the acknowledged snapshot before dispatching another input.
     // The acknowledgement identifies a worker result, not arbitrary stale pixels.
     if (this.latestSnap) {
       this.drawFrame(this.latestSnap, ts * 0.001);
+      const drawnId = this.latestSnap.requestId;
+      if (drawnId !== undefined && drawnId !== this.lastDrawnRequestId) {
+        this.fpsCounterSnapshots += 1;
+        this.lastDrawnRequestId = drawnId;
+      }
       if (this.exchange.observeDraw(this.latestSnap.inputAck, performance.now())) this.updateLatencyHud();
+    }
+    const elapsedFps = ts - this.fpsWindowStart;
+    if (elapsedFps >= 400) {
+      this.measuredFps = (this.fpsCounterFrames * 1000) / elapsedFps;
+      this.measuredSnapshotFps = (this.fpsCounterSnapshots * 1000) / elapsedFps;
+      this.fpsCounterFrames = 0;
+      this.fpsCounterSnapshots = 0;
+      this.fpsWindowStart = ts;
+      this.updateFrameRateHud();
     }
     this.pumpWorker();
 
@@ -299,7 +311,13 @@ export class HamiltonApp {
     const gridH = this.config.mode === "infinite_arena" ? 0 : this.config.height;
 
     if (this.glRenderer) {
-      this.glRenderer.uploadGrid(snap.gridW, snap.gridH, snap.kinds, snap.heat);
+      // Accepted request IDs uniquely identify immutable transferred planes.
+      // A RAF can redraw the same geometry (pan/zoom/animation) without
+      // uploading megabytes of identical data. Untagged snapshots never reuse.
+      if (snap.requestId === undefined || snap.requestId !== this.lastUploadedRequestId) {
+        this.glRenderer.uploadGrid(snap.gridW, snap.gridH, snap.kinds, snap.heat);
+        this.lastUploadedRequestId = snap.requestId;
+      }
       this.glRenderer.render(
         cw,
         ch,
@@ -474,6 +492,22 @@ export class HamiltonApp {
     }
   }
 
+  private updateFrameRateHud(): void {
+    setText("hud-fps", `${this.measuredFps.toFixed(1)} FPS`);
+    setText("hud-snapshot-fps", `${this.measuredSnapshotFps.toFixed(1)} snapshots/s`);
+  }
+
+  private resetFrameMetrics(): void {
+    this.lastDrawnRequestId = undefined;
+    this.lastUploadedRequestId = undefined;
+    this.fpsCounterFrames = 0;
+    this.fpsCounterSnapshots = 0;
+    this.fpsWindowStart = performance.now();
+    this.measuredFps = 0;
+    this.measuredSnapshotFps = 0;
+    this.updateFrameRateHud();
+  }
+
   private updateHud(snap: WorkerSnapshotPayload): void {
     const tel = snap.telemetry;
     setText("hud-tick", formatCompact(tel.tick));
@@ -483,7 +517,7 @@ export class HamiltonApp {
     setText("hud-shortcuts", tel.shortcutsTaken.toLocaleString());
     setText("hud-resets", `${tel.resets} / ${tel.deaths}`);
     setText("hud-tps", `${formatCompact(tel.tpsMeasured)}/s`);
-    setText("hud-fps", `${this.measuredFps.toFixed(1)} FPS`);
+    this.updateFrameRateHud();
     this.updateLatencyHud();
     setText("hud-status", tel.terminal ? tel.terminal.toUpperCase() : this.running ? "RUNNING" : "PAUSED");
 
@@ -645,6 +679,7 @@ export class HamiltonApp {
   private restartSimulation(): void {
     const requestId = this.exchange.beginLifecycle();
     this.latestSnap = null;
+    this.resetFrameMetrics();
     this.updateLatencyHud();
     this.tpsChart.clear();
     this.fpsChart.clear();
@@ -1002,6 +1037,7 @@ export class HamiltonApp {
     this.running = false;
     const requestId = this.exchange.beginLifecycle();
     this.latestSnap = null;
+    this.resetFrameMetrics();
     this.updateLatencyHud();
     this.postWorker({ type: "restore_ckpt", ckpt, requestId });
     this.showBanner("Checking checkpoint...", false);
