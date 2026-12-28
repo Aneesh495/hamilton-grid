@@ -26,6 +26,7 @@ await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
 const profile=await mkdtemp(path.join(tmpdir(),"hg-chrome-"));
 const chrome=spawn(process.env.CHROME_BIN||"google-chrome",[
   "--headless","--no-first-run","--disable-dev-shm-usage","--remote-debugging-port=0",
+  "--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader",
   "--window-size=1280,900","--user-data-dir="+profile,"about:blank"
 ],{stdio:["ignore","ignore","pipe"]});
 let launchError=null,stderr="";
@@ -74,7 +75,7 @@ try {
     if(response.exceptionDetails)throw Error(response.exceptionDetails.exception?.description||response.exceptionDetails.text);
     return response.result.value;
   }
-  const state=()=>evaluate("({tick:document.getElementById('hud-tick')?.textContent,latency:document.getElementById('hud-latency')?.textContent,fps:document.getElementById('hud-fps')?.textContent,length:document.getElementById('hud-length')?.textContent,status:document.getElementById('hud-status')?.textContent})");
+  const state=()=>evaluate("({tick:document.getElementById('hud-tick')?.textContent,latency:document.getElementById('hud-latency')?.textContent,fps:document.getElementById('hud-fps')?.textContent,fresh:document.getElementById('hud-snapshot-fps')?.textContent,length:document.getElementById('hud-length')?.textContent,status:document.getElementById('hud-status')?.textContent})");
   const click=id=>evaluate("document.getElementById("+JSON.stringify(id)+").click()");
   const settle=()=>evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
   const rendered=async()=>{
@@ -87,9 +88,75 @@ try {
     return createHash("sha256").update(bytes).digest("hex");
   };
   await send("Page.enable");
+  // Observe actual WebGL calls without production instrumentation or synthetic
+  // draw timing. Count only calls on the real grid canvas and 1M-byte planes.
+  await send("Page.addScriptToEvaluateOnNewDocument",{source:`(() => {
+    const stats=globalThis.hgFrameProbe={draws:0,planeUploads:0,bytes:0,renderer:null,contexts:[],shaderErrors:[]};
+    const canvasProto=HTMLCanvasElement.prototype, originalContext=canvasProto.getContext;
+    canvasProto.getContext=function(...args){
+      const result=originalContext.apply(this,args);
+      if(this.id==="grid-canvas")stats.contexts.push({type:args[0],available:!!result});
+      return result;
+    };
+    if(!globalThis.WebGL2RenderingContext)return;
+    const proto=WebGL2RenderingContext.prototype;
+    const originalGetShader=proto.getShaderParameter;
+    proto.getShaderParameter=function(shader,parameter){
+      const result=originalGetShader.call(this,shader,parameter);
+      if(this.canvas?.id==="grid-canvas" && parameter===this.COMPILE_STATUS && !result)
+        stats.shaderErrors.push(this.getShaderInfoLog(shader));
+      return result;
+    };
+    for(const name of ["texImage2D","texSubImage2D"]){
+      const original=proto[name];
+      proto[name]=function(...args){
+        const result=original.apply(this,args);
+        const plane=args.at(-1);
+        if(this.canvas?.id==="grid-canvas" && ArrayBuffer.isView(plane) && plane.byteLength===1000000){
+          stats.planeUploads++;stats.bytes+=plane.byteLength;
+          if(!stats.renderer){
+            const dbg=this.getExtension("WEBGL_debug_renderer_info");
+            stats.renderer=dbg?this.getParameter(dbg.UNMASKED_RENDERER_WEBGL):this.getParameter(this.RENDERER);
+          }
+        }
+        return result;
+      };
+    }
+    const original=proto.drawArrays;
+    proto.drawArrays=function(...args){
+      const result=original.apply(this,args);
+      if(this.canvas?.id==="grid-canvas")stats.draws++;
+      return result;
+    };
+  })()`});
   await send("Emulation.setDeviceMetricsOverride",{width:1280,height:900,deviceScaleFactor:1,mobile:false});
   await send("Page.navigate",{url:"http://127.0.0.1:"+server.address().port+"/"});
   await until(async()=>{const s=await state();return s.length?.includes("1,000,000")||Number((s.tick||"").replaceAll(",",""))>0;},"initial real app snapshot not rendered",25000);
+  // Observe a bounded real million-cell watch interval before switching to
+  // the separately measured small manual mode. Do not extrapolate native TPS.
+  try {
+    await until(async()=>{const s=await state();const p=await evaluate("hgFrameProbe");
+      return s.length?.includes("1,000,000") && p.planeUploads>=2 && p.draws>=1 && Number.parseFloat(s.fresh)>0;
+    },"actual 1000x1000 WebGL texture profile unavailable",18000);
+  } catch(error) {
+    console.log("MILLION CELL PROFILE DIAGNOSTIC",JSON.stringify({hud:await state(),probe:await evaluate("hgFrameProbe")}));
+    throw error;
+  }
+  const watchStart=await evaluate("({...hgFrameProbe,at:performance.now(),tick:document.getElementById('hud-tick').textContent})");
+  await delay(1500);
+  const watchEnd=await evaluate("({...hgFrameProbe,at:performance.now(),tick:document.getElementById('hud-tick').textContent})");
+  const watchHud=await state(), seconds=(watchEnd.at-watchStart.at)/1000;
+  const draws=watchEnd.draws-watchStart.draws, planes=watchEnd.planeUploads-watchStart.planeUploads;
+  assert.ok(seconds>=1.4 && draws>0 && planes>=2 && planes%2===0);
+  assert.notEqual(watchEnd.tick,watchStart.tick,"million-cell watch must actually advance ticks");
+  assert.ok(planes/2<=draws,"upload at most one plane pair per actual draw");
+  assert.equal(watchEnd.bytes-watchStart.bytes,planes*1000000);
+  const watchProfile={mode:"1000x1000 watch",seconds,renderer:watchEnd.renderer,draws,planeUploads:planes,
+    uploadedTextureBytes:watchEnd.bytes-watchStart.bytes,avoidedDuplicatePairs:draws-planes/2,
+    actualWebglDrawsPerSecond:draws/seconds,renderLoopFps:Number.parseFloat(watchHud.fps),
+    freshSnapshotsPerSecond:Number.parseFloat(watchHud.fresh),tickStart:watchStart.tick,tickEnd:watchEnd.tick};
+  assert.ok(Number.isFinite(watchProfile.freshSnapshotsPerSecond)&&watchProfile.freshSnapshotsPerSecond>0);
+  console.log(JSON.stringify({format:"hamilton-grid-million-cell-webgl-profile-v1",...watchProfile}));
   await evaluate("(()=>{const e=document.getElementById('sel-preset');e.value='playable_32x32';e.dispatchEvent(new Event('change',{bubbles:true}));})()");
   await until(async()=>{const s=await state();return s.tick==="0"&&s.length?.includes("1,024")&&s.status==="PAUSED";},"paused manual preset not rendered");
   assert.equal((await state()).latency,"Not measured");
