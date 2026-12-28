@@ -34,6 +34,9 @@ impl FenwickSim {
         initial_dir: Dir,
     ) -> Result<Self, SpecError> {
         config.validate()?;
+        if config.spawn_rule == crate::spec::SpawnRule::CanonicalCombV1 {
+            return Err(SpecError::CanonicalCombEngineUnavailable);
+        }
         if body_tail_to_head.is_empty() {
             return Err(SpecError::InvalidInitialLength(0));
         }

@@ -148,6 +148,7 @@ pub enum SpawnRule {
     UniformFreeCell = 0,
     AdversarialFarCorner = 1,
     AdversarialOppositeCycle = 2,
+    CanonicalCombV1 = 3,
 }
 
 impl SpawnRule {
@@ -156,6 +157,7 @@ impl SpawnRule {
             Self::UniformFreeCell => "uniform_free_cell",
             Self::AdversarialFarCorner => "adversarial_far_corner",
             Self::AdversarialOppositeCycle => "adversarial_opposite_cycle",
+            Self::CanonicalCombV1 => "canonical_comb_v1",
         }
     }
 }
@@ -228,6 +230,8 @@ pub enum SpecError {
     InvalidGameMode(String),
     InvalidRngKind(String),
     InvalidObstacleDensity(u16),
+    UnsupportedCanonicalCombV1,
+    CanonicalCombEngineUnavailable,
     InsufficientFreeCells { required: u64, available: u64 },
 }
 
@@ -255,6 +259,8 @@ impl fmt::Display for SpecError {
             Self::InvalidObstacleDensity(bps) => {
                 write!(f, "obstacle density {} bps must be <= 4000", bps)
             }
+            Self::CanonicalCombEngineUnavailable => write!(f, "canonical_comb_v1 is not implemented by this simulation engine"),
+            Self::UnsupportedCanonicalCombV1 => write!(f, "canonical_comb_v1 requires a bounded, unobstructed finite standard game with unit growth and an even comb dimension"),
             Self::InsufficientFreeCells {
                 required,
                 available,
@@ -362,6 +368,17 @@ impl SimConfig {
         }
         if self.obstacle_density_bps > 4000 {
             return Err(SpecError::InvalidObstacleDensity(self.obstacle_density_bps));
+        }
+        if self.spawn_rule == SpawnRule::CanonicalCombV1
+            && (self.topology != TopologyKind::BoundedWall
+                || self.mode != GameMode::FiniteStandard
+                || self.width < 2 || self.height < 2
+                || (self.width % 2 == 1 && self.height % 2 == 1)
+                || self.growth_per_food != 1
+                || self.obstacle_preset != ObstaclePreset::None
+                || self.hazard_token_count != 0 || self.non_growth_pickup_count != 0)
+        {
+            return Err(SpecError::UnsupportedCanonicalCombV1);
         }
         if self.topology == TopologyKind::InfiniteChunked {
             if self.mode != GameMode::InfiniteArena {

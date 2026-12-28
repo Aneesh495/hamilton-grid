@@ -236,6 +236,7 @@ impl CheckpointData {
             0 => SpawnRule::UniformFreeCell,
             1 => SpawnRule::AdversarialFarCorner,
             2 => SpawnRule::AdversarialOppositeCycle,
+            3 => SpawnRule::CanonicalCombV1,
             v => return Err(format!("invalid spawn_rule byte {}", v)),
         };
         let obstacle_preset = match r.read_u8()? {
@@ -541,5 +542,30 @@ impl<'a> ByteReader<'a> {
         let v = i64::from_le_bytes(self.buf[self.pos..self.pos + 8].try_into().unwrap());
         self.pos += 8;
         Ok(v)
+    }
+}
+
+
+#[cfg(test)]
+mod canonical_comb_checkpoint_tests {
+    use super::*;
+
+    #[test]
+    fn canonical_comb_v1_checkpoint_roundtrip_retains_exact_future_spawn() {
+        let mut config = SimConfig::standard_board(6, 4, 71);
+        config.spawn_rule = SpawnRule::CanonicalCombV1;
+        let mut sim = DenseSim::with_initial_body_empty(config, &[0, 1, 7], Dir::Down, false).unwrap();
+        sim.occ.place_item(13, CellKind::Food);
+        sim.food_cell = Some(13);
+        let original = CheckpointData::from_dense(&sim);
+        let decoded = CheckpointData::decode_bytes(&original.encode_bytes()).unwrap();
+        assert_eq!(decoded.config.spawn_rule, SpawnRule::CanonicalCombV1);
+        assert_eq!(decoded.config.config_fingerprint(), original.config.config_fingerprint());
+        let mut restored = decoded.restore_dense(false).unwrap();
+        let first = sim.step(Dir::Down);
+        let second = restored.step(Dir::Down);
+        assert!(first.ate_food);
+        assert_eq!(first, second);
+        assert_eq!(sim.snapshot(), restored.snapshot());
     }
 }
