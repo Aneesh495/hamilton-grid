@@ -99,7 +99,7 @@ pub fn run_all_semantic_negative_controls(
         let dir=scratch_root.join("neg_09_canonical_count");
         copy_dir_clean(valid_bundle_dir,&dir)?;
         let path=dir.join("canonical_raw_campaign.json");
-        let mut claim=JsonValue::parse(&fs::read_to_string(&path).map_err(|e|e.to_string())?)?;
+        let mut claim=JsonValue::parse(&fs::read_to_string(&path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
         claim.as_obj_mut().ok_or("raw report not an object")?.insert(
             "independently_simulated_raw_ticks".into(),JsonValue::String("100000001".into()));
         write_atomic_bytes(&path,claim.to_pretty_string().as_bytes())?;
