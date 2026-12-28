@@ -254,4 +254,66 @@ mod tests {
         assert!(!full_24h_gate(86_400, f64::NAN, 0, 0, true));
         assert!(full_24h_gate(90_000, 90_001.0, 0, 0, true));
     }
+
+    #[test]
+    fn actual_soak_auditor_rejects_inconsistent_report_and_checkpoint_evidence() {
+        use hg_verify::audit_soak_directory;
+        let path = std::env::temp_dir().join(format!("hg-soak-audit-{}-{}", std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        let report = run_soak(3, 20261213, &path).unwrap();
+        let baseline = audit_soak_directory(&path);
+        assert!(baseline.passed && !baseline.full_24h_satisfied, "{}", baseline.reason);
+        assert!(baseline.heartbeat_count > 0);
+        let report_path = path.join("soak_report.json");
+        let replace = |value: &JsonValue| write_atomic_bytes(&report_path, value.to_pretty_string().as_bytes()).unwrap();
+
+        let mut bad = report.clone();
+        if let JsonValue::Object(root) = &mut bad {
+            root.insert("full_24h_gate_satisfied".into(), JsonValue::Bool(true));
+        }
+        replace(&bad);
+        let invalid = audit_soak_directory(&path);
+        assert!(!invalid.passed && !invalid.full_24h_satisfied,
+            "short genuine pilot cannot become a full soak by changing one flag");
+
+        let mut bad = report.clone();
+        if let JsonValue::Object(root) = &mut bad {
+            if let Some(JsonValue::Object(col)) = root.get_mut("collection_variant") {
+                let count = col["ticks"].as_u64().unwrap();
+                col.insert("ticks".into(), JsonValue::Number((count+1) as f64));
+            }
+        }
+        replace(&bad);
+        assert!(!audit_soak_directory(&path).passed, "report tick count must match restored checkpoint");
+
+        let mut bad = report.clone();
+        if let JsonValue::Object(root) = &mut bad {
+            if let Some(JsonValue::Object(col)) = root.get_mut("collection_variant") {
+                col.remove("deaths");
+            }
+        }
+        replace(&bad);
+        assert!(!audit_soak_directory(&path).passed, "missing zero-death evidence is not zero deaths");
+
+        let mut bad = report.clone();
+        if let JsonValue::Object(root) = &mut bad {
+            if let Some(JsonValue::Array(hbs)) = root.get_mut("heartbeats") {
+                if let Some(JsonValue::Object(hb)) = hbs.first_mut() {
+                    hb.insert("avoid_ticks".into(), JsonValue::Number(0.0));
+                }
+            }
+        }
+        replace(&bad);
+        assert!(!audit_soak_directory(&path).passed, "zero progress heartbeat cannot support a successful soak");
+
+        replace(&report);
+        let collection = path.join("collection_latest.hgckpt");
+        let avoidance = path.join("token_avoid_latest.hgckpt");
+        let original = std::fs::read(&collection).unwrap();
+        std::fs::copy(&avoidance,&collection).unwrap();
+        assert!(!audit_soak_directory(&path).passed, "a valid but wrong-mode checkpoint must not satisfy collection");
+        write_atomic_bytes(&collection,&original).unwrap();
+        assert!(audit_soak_directory(&path).passed);
+        std::fs::remove_dir_all(&path).unwrap();
+    }
 }
