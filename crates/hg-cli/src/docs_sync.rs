@@ -17,7 +17,11 @@ pub fn sync_docs_from_evidence(repo_root: &Path, bundle_dir: &Path) -> Result<()
     let neg = read_json(&bundle_dir.join("../neg_controls_report.json"))?;
 
     let g1 = summary.get("gate1_cycle_oracle_passed").and_then(|v| v.as_bool()).unwrap_or(false);
-    let g2 = summary.get("gate2_full_fill_passed").and_then(|v| v.as_bool()).unwrap_or(false);
+    let canonical_raw=summary.get("gate2_canonical_raw_ticks").and_then(JsonValue::as_u64).unwrap_or(0);
+    let canonical_replayed=ver.get("canonical_raw_ticks_replayed").and_then(JsonValue::as_u64).unwrap_or(0);
+    let g2 = summary.get("gate2_full_fill_passed").and_then(JsonValue::as_bool).unwrap_or(false)
+        && ver.get("passed").and_then(JsonValue::as_bool)==Some(true)
+        && canonical_raw==100_000_000 && canonical_replayed==canonical_raw;
     let g3_pilot = summary.get("gate3_pilot_soak_passed").and_then(|v| v.as_bool()).unwrap_or(false);
     let g3_24h = summary.get("gate3_24h_soak_passed").and_then(|v| v.as_bool()).unwrap_or(false);
     let g4_bench = summary.get("gate4_bench_threshold_passed").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -53,7 +57,7 @@ pub fn sync_docs_from_evidence(repo_root: &Path, bundle_dir: &Path) -> Result<()
 | :--- | :--- | :--- |
 | Bootstrap & Workspace | Cargo workspace, TS toolchain, Makefile | Passed |
 | Gate 1 (Cycle & Oracle) | Hamiltonian proofs, exhaustive tiny spaces, oracle diff | {} |
-| Gate 2 (1000x1000 Fill & 100M+ Ticks) | Full-fill {}/1000000 cells, raw_ticks={}, wall={:.2}s | {} |
+| Gate 2 (1000x1000 Fill & 100M+ Ticks) | Full-fill {}/1000000 cells, independent physical replay={}, fill wall={:.2}s | {} |
 | Gate 3 (No-Growth Safe Soak) | Observed monotonic {:.1}s, 0 deaths | {} |
 | Gate 4 (Shortcuts, Bench & Neg Controls) | Low-mid {:.0} TPS, high-occ {:.0} TPS, {}/{} neg controls | {} |
 | Independent Verifier | Replayed windows & manifest SHA-256 check | {} |
@@ -61,7 +65,7 @@ pub fn sync_docs_from_evidence(repo_root: &Path, bundle_dir: &Path) -> Result<()
         env!("CARGO_PKG_VERSION"),
         if g1 { "Passed" } else { "Failed" },
         ff_len,
-        ff_raw,
+        canonical_replayed,
         ff_wall,
         if g2 { "Passed" } else { "Failed" },
         soak_secs,
@@ -89,6 +93,7 @@ All metrics below are generated directly from `evidence/acceptance_bundle/` via 
 - Final Occupancy: `{}` / `1,000,000` cells (`victory_full_board`)
 - Genuine Raw Simulated Ticks (1000x1000 run): `{}`
 - Mathematically Batched Pure-Cycle Equivalent Ticks: `{}`
+- Separate Canonical Campaign Independently Replayed Physical Steps: `{}`
 - Wall Time: `{:.2}` seconds
 - Low-to-Mid Occupancy Raw Throughput: `{:.0}` ticks/sec
 - High Occupancy Raw Throughput: `{:.0}` ticks/sec
@@ -102,7 +107,7 @@ All metrics below are generated directly from `evidence/acceptance_bundle/` via 
 
 {}
 ",
-        ff_len, ff_raw, ff_batched, ff_wall, low_tps, high_tps, soak_secs, g3_24h, ev_table
+        ff_len, ff_raw, ff_batched, canonical_replayed, ff_wall, low_tps, high_tps, soak_secs, g3_24h, ev_table
     );
     write_atomic_bytes(&repo_root.join("docs/results.md"), results_md.as_bytes())?;
     Ok(())

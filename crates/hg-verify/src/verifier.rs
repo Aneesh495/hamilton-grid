@@ -63,6 +63,7 @@ pub struct VerificationReport {
     pub windows_replayed: usize,
     pub ticks_replayed_against_oracle: u64,
     pub final_board_cells_verified: u64,
+    pub canonical_raw_ticks_replayed: u64,
     pub failures: Vec<VerifyFailure>,
 }
 
@@ -96,6 +97,7 @@ impl VerificationReport {
                 "final_board_cells_verified",
                 JsonValue::Number(self.final_board_cells_verified as f64),
             ),
+            ("canonical_raw_ticks_replayed", JsonValue::Number(self.canonical_raw_ticks_replayed as f64)),
             ("failures", JsonValue::Array(fails)),
         ])
     }
@@ -108,6 +110,7 @@ pub fn verify_bundle(bundle_dir: &Path) -> VerificationReport {
         windows_replayed: 0,
         ticks_replayed_against_oracle: 0,
         final_board_cells_verified: 0,
+        canonical_raw_ticks_replayed: 0,
         failures: Vec::new(),
     };
 
@@ -351,8 +354,42 @@ pub fn verify_bundle(bundle_dir: &Path) -> VerificationReport {
         }
     }
 
+    match verify_canonical_gate(bundle_dir,&summary_json,&witness_json,expected_cells,final_ckpt.config.spawn_rule) {
+        Ok(ticks)=>report.canonical_raw_ticks_replayed=ticks,
+        Err(fail)=>{report.failures.push(fail);return report;}
+    }
     report.passed = report.failures.is_empty();
     report
+}
+
+fn verify_canonical_gate(dir:&Path,summary:&JsonValue,witness:&JsonValue,cells:u64,spawn:hg_core::SpawnRule)->Result<u64,VerifyFailure>{
+    let fail=|detail:&str|VerifyFailure{code:RejectCode::RollupAccountingMismatch,detail:detail.into()};
+    let declared=summary.get("gate2_full_fill_passed").and_then(JsonValue::as_bool).unwrap_or(false);
+    let raw_path=dir.join("canonical_raw_campaign.json");
+    // Legacy bundles may be verified structurally, but not claim original G02.
+    if summary.get("gate2_canonical_raw_ticks").is_none() && !raw_path.exists() && !declared {
+        return Ok(0);
+    }
+    let count=summary.get("gate2_canonical_raw_ticks").and_then(JsonValue::as_u64)
+        .ok_or_else(||fail("missing canonical raw tick count"))?;
+    if count!=100_000_000 || cells!=1_000_000 || spawn!=hg_core::SpawnRule::CanonicalCombV1
+        || summary.get("board_width").and_then(JsonValue::as_u64)!=Some(1000)
+        || summary.get("board_height").and_then(JsonValue::as_u64)!=Some(1000)
+        || summary.get("gate2_independently_reconciled_raw_ticks").and_then(JsonValue::as_u64)!=Some(count) {
+        return Err(fail("canonical original G02 claim has inconsistent dimensions or counts"));
+    }
+    let sampled=witness.get("batch_exact_replay_samples").and_then(JsonValue::as_u64).unwrap_or(0)>0
+        && witness.get("batch_replay_mismatch_samples").and_then(JsonValue::as_u64)==Some(0);
+    if summary.get("gate2_full_fill_witness_completed").and_then(JsonValue::as_bool)!=Some(true)
+        || summary.get("gate2_sampled_exact_replay_passed").and_then(JsonValue::as_bool)!=Some(sampled)
+        || declared!=sampled {
+        return Err(fail("original G02 status differs from observed full board and sample replay"));
+    }
+    let raw=read_json(&raw_path).map_err(|detail|VerifyFailure{code:RejectCode::MissingRequiredArtifact,detail})?;
+    let replayed=crate::canonical_fill::verify_raw_report(&raw,1000,1000,71,100_000_000)
+        .map_err(|detail|VerifyFailure{code:RejectCode::OracleDifferentialMismatch,detail})?;
+    if replayed!=count {return Err(fail("canonical physical replay count differs from summary"));}
+    Ok(replayed)
 }
 
 fn verify_rollups(

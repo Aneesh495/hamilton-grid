@@ -1,6 +1,7 @@
 //! Independent verification suite, semantic negative controls, and statistical
 //! uniformity/throughput auditing for Hamilton Grid evidence bundles.
 
+pub mod canonical_fill;
 pub mod cross_check;
 pub mod cycle_surgery_audit;
 pub mod differential_matrix;
@@ -202,6 +203,14 @@ mod tests {
             neg_rep.cases
         );
         assert_eq!(neg_rep.total_controls, 8);
+        // A rehashed legacy bundle cannot assert the original million-cell G02.
+        let mut forged=summary.clone();
+        forged.as_obj_mut().unwrap().insert("gate2_full_fill_passed".into(),JsonValue::Bool(true));
+        write_atomic_bytes(&bundle_dir.join("bundle_summary.json"),forged.to_pretty_string().as_bytes()).unwrap();
+        write_bundle_manifest(&bundle_dir).unwrap();
+        let forged_rep=verify_bundle(&bundle_dir);
+        assert!(!forged_rep.passed);
+        assert_eq!(forged_rep.failures[0].code,RejectCode::RollupAccountingMismatch);
         let prop = run_property_audit(2026);
         assert!(prop.passed, "property audit failed: {:?}", prop.failure);
         let cc = run_cross_engine_parity_audit(2026);

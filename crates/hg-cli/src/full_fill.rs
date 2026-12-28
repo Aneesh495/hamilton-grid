@@ -4,7 +4,7 @@
 //! tail-traffic replay windows + final occupied state PNG.
 
 use crate::render_ppm::write_sim_png;
-use hg_core::{DenseSim, DifferentialAuditor, TerminalReason};
+use hg_core::{DenseSim, DifferentialAuditor, SpawnRule, TerminalReason};
 use hg_cycle::{
     choose_certified_shortcut_dir, flush_to_contiguous_cycle, preregistered_workloads,
     select_policy_dir, audit_contiguous_batch_endpoint, verify_cycle_certificate,
@@ -49,11 +49,20 @@ pub fn run_full_fill_and_workloads(
     pattern: CyclePattern,
     out_dir: &Path,
 ) -> Result<(FullFillResult, Vec<JsonValue>, u64), String> {
+    run_full_fill_and_workloads_with_spawn(width,height,seed,pattern,out_dir,None)
+}
+
+/// Original acceptance explicitly opts into canonical spawn; legacy standalone
+/// full-fill defaults remain unchanged.
+pub fn run_full_fill_and_workloads_with_spawn(
+    width:u32,height:u32,seed:u64,pattern:CyclePattern,out_dir:&Path,
+    spawn:Option<SpawnRule>,
+)->Result<(FullFillResult,Vec<JsonValue>,u64),String>{
     std::fs::create_dir_all(out_dir)
         .map_err(|e| format!("cannot create {}: {}", out_dir.display(), e))?;
     let hw = HardwareProfile::detect();
 
-    let ff = execute_full_fill_witness(width, height, seed, pattern, out_dir)?;
+    let ff = execute_full_fill_witness_with_spawn(width, height, seed, pattern, out_dir,spawn)?;
 
     let mut workload_rows = Vec::new();
     let ff_status = if ff.terminal == Some(TerminalReason::VictoryFullBoard) {
@@ -195,6 +204,13 @@ pub fn execute_full_fill_witness(
     pattern: CyclePattern,
     out_dir: &Path,
 ) -> Result<FullFillResult, String> {
+    execute_full_fill_witness_with_spawn(width,height,seed,pattern,out_dir,None)
+}
+
+fn execute_full_fill_witness_with_spawn(
+    width:u32,height:u32,seed:u64,pattern:CyclePattern,out_dir:&Path,
+    spawn:Option<SpawnRule>,
+)->Result<FullFillResult,String>{
     let t0 = Instant::now();
     let cycle = CycleTable::build(width, height, false, pattern).map_err(|e| format!("{}", e))?;
     let cert = verify_cycle_certificate(&cycle);
@@ -205,6 +221,7 @@ pub fn execute_full_fill_witness(
     let (init_body, init_dir) = cycle.aligned_initial_body(3);
     let mut cfg = hg_core::SimConfig::standard_board(width, height, seed);
     cfg.rng_kind = hg_core::RngKind::Xoroshiro256PlusPlus;
+    if let Some(rule)=spawn { cfg.spawn_rule=rule; }
     let base_cfg = cfg.clone();
     let mut sim = DenseSim::with_initial_body(cfg, &init_body, init_dir, true)
         .map_err(|e| format!("{}", e))?;

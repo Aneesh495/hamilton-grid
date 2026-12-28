@@ -95,6 +95,21 @@ pub fn run_all_semantic_negative_controls(
     cases.push(run_neg_corrupted_checkpoint_crc(valid_bundle_dir, scratch_root)?);
     cases.push(run_neg_final_occupancy_shortfall(valid_bundle_dir, scratch_root)?);
 
+    if valid_bundle_dir.join("canonical_raw_campaign.json").is_file() {
+        let dir=scratch_root.join("neg_09_canonical_count");
+        copy_dir_clean(valid_bundle_dir,&dir)?;
+        let path=dir.join("canonical_raw_campaign.json");
+        let mut claim=JsonValue::parse(&fs::read_to_string(&path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+        claim.as_obj_mut().ok_or("raw report not an object")?.insert(
+            "independently_simulated_raw_ticks".into(),JsonValue::String("100000001".into()));
+        write_atomic_bytes(&path,claim.to_pretty_string().as_bytes())?;
+        write_bundle_manifest(&dir)?;
+        let rep=verify_bundle(&dir);
+        let _=fs::remove_dir_all(&dir);
+        cases.push(evaluate_case("neg_09_canonical_count",
+            "Inflate independently simulated raw steps and recompute manifest",
+            vec![RejectCode::OracleDifferentialMismatch],rep));
+    }
     let passed_controls = cases.iter().filter(|c| c.passed).count();
     let total_controls = cases.len();
     Ok(NegativeControlsReport {

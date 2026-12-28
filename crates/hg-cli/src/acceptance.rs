@@ -5,7 +5,7 @@
 
 use crate::bench::run_bench;
 use crate::cycle_test::run_cycle_test;
-use crate::full_fill::run_full_fill_and_workloads;
+use crate::full_fill::run_full_fill_and_workloads_with_spawn;
 use crate::inspect_cmd::run_export_cycle_diagram;
 use crate::profile_report::run_profile_charts;
 use crate::soak::run_soak;
@@ -37,20 +37,23 @@ pub fn run_acceptance(
     let gate1_ok = cycle_rep.get("passed").and_then(|v| v.as_bool()).unwrap_or(false);
 
     // Gate 2: 1000x1000 full-fill witness + workloads + >= 100M ticks
-    let (ff, workload_rows, independently_reconciled_raw_ticks) = run_full_fill_and_workloads(
+    let (ff, workload_rows, workload_auditor_raw_ticks) = run_full_fill_and_workloads_with_spawn(
         1000,
         1000,
         20261213,
         CyclePattern::CombHorizontal,
         out_dir,
+        Some(hg_core::SpawnRule::CanonicalCombV1),
     )?;
     let gate2_full_board_witness = ff.terminal == Some(TerminalReason::VictoryFullBoard)
         && ff.final_length == 1_000_000;
     let gate2_sampled_replay_match = ff.batch_exact_replay_samples > 0
         && ff.batch_replay_mismatch_samples == 0;
-    // Original G02 also requires at least 100M independently reconciled raw ticks.
-    // Report the conservative counted per-step auditor evidence rather than
-    // replacing it with the much larger raw-throughput or batched total.
+    // Separate preregistered seed-71 campaign: count only actual physical
+    // steps checked by the independent cycle/integer-state model, never
+    // add unrelated workload counts or modeled batch movement.
+    let independently_reconciled_raw_ticks=hg_verify::canonical_fill::run_raw_counted(
+        1000,1000,71,100_000_000,&out_dir.join("canonical_raw_campaign.json"))?;
     let gate2_ok = qualify_original_gate2(gate2_full_board_witness, gate2_sampled_replay_match,
         independently_reconciled_raw_ticks);
 
@@ -109,6 +112,8 @@ pub fn run_acceptance(
         ("gate2_full_fill_witness_completed", JsonValue::Bool(gate2_full_board_witness)),
         ("gate2_sampled_exact_replay_passed", JsonValue::Bool(gate2_sampled_replay_match)),
         ("gate2_independently_reconciled_raw_ticks", JsonValue::Number(independently_reconciled_raw_ticks as f64)),
+        ("gate2_canonical_raw_ticks", JsonValue::Number(independently_reconciled_raw_ticks as f64)),
+        ("gate2_workload_auditor_raw_ticks", JsonValue::Number(workload_auditor_raw_ticks as f64)),
         ("gate2_full_fill_passed", JsonValue::Bool(gate2_ok)),
         ("gate3_pilot_soak_passed", JsonValue::Bool(soak_pilot_ok)),
         ("gate3_24h_soak_passed", JsonValue::Bool(soak_24h_ok)),
@@ -141,10 +146,20 @@ pub fn run_acceptance(
             observed_outcome: format!(
                 "len={}/1000000, raw_ticks={}, wall={:.2}s, raw_tps={:.0}, exact_replay_samples={}, replay_mismatches={}, independent_raw_ticks={}",
                 ff.final_length, ff.raw_ticks, ff.wall_secs, ff.raw_tps, ff.batch_exact_replay_samples,
-                ff.batch_replay_mismatch_samples, independently_reconciled_raw_ticks
+                ff.batch_replay_mismatch_samples, workload_auditor_raw_ticks
             ),
             status: if gate2_ok { GateStatus::Passed } else if gate2_full_board_witness { GateStatus::Unverified } else { GateStatus::Failed },
             proof_classification: if gate2_ok { "measured_witness_with_required_reconciliation".to_string() } else { "full_board_witness_original_reconciliation_gate_unverified".to_string() },
+        },
+        EvidenceItem {
+            requirement_id: "G2-CANONICAL-RAW".to_string(),
+            description: "Preregistered seed-71 native physical campaign, independent state reconciliation and detached rerun".to_string(),
+            implementation_ref: "crates/hg-verify/src/canonical_fill.rs".to_string(),
+            test_ref: "cargo test -p hg-verify --release && hamilton-grid acceptance".to_string(),
+            raw_evidence_path: "canonical_raw_campaign.json".to_string(),
+            observed_outcome: format!("actual_independent_raw_ticks={}", independently_reconciled_raw_ticks),
+            status: if independently_reconciled_raw_ticks >= 100_000_000 { GateStatus::Passed } else { GateStatus::Unverified },
+            proof_classification: "independent_physical_replay_no_batches".to_string(),
         },
         EvidenceItem {
             requirement_id: "G3-NOGROWTH-SOAK-24H".to_string(),
