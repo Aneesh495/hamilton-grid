@@ -4,7 +4,7 @@
 
 use crate::builder::CycleTable;
 use hg_core::{
-    dir_between_indices, CellKind, DenseSim, DeterministicRng, Dir, GameMode, TerminalReason,
+    canonical_comb_cell, dir_between_indices, CellKind, DenseSim, DeterministicRng, Dir, GameMode, SpawnRule, TerminalReason,
 };
 
 pub fn is_body_contiguous_on_cycle(sim: &DenseSim, cycle: &CycleTable) -> bool {
@@ -85,10 +85,19 @@ pub struct ContiguousBatchRunner {
     pub resets: u64,
     pub rng: DeterministicRng,
     pub terminal: Option<TerminalReason>,
+    spawn_rule: SpawnRule,
+    canonical_dimensions: Option<(u32, u32)>,
+    canonical_turn_prefix: Option<std::sync::Arc<[u64]>>,
 }
 
 impl ContiguousBatchRunner {
     pub fn from_contiguous_sim(sim: &DenseSim, cycle: &CycleTable) -> Result<Self, String> {
+        if cycle.width != sim.config.width || cycle.height != sim.config.height
+            || cycle.len() != (sim.config.width as usize) * (sim.config.height as usize)
+            || cycle.rank.len() != cycle.len() || cycle.next_dir.len() != cycle.len()
+        {
+            return Err("batch cycle does not match game geometry".to_string());
+        }
         if !is_body_contiguous_on_cycle(sim, cycle) {
             return Err("simulation body is not contiguous on cycle".to_string());
         }
@@ -98,6 +107,33 @@ impl ContiguousBatchRunner {
         if !sim.hazard_cells.is_empty() || !sim.pickup_cells.is_empty() || sim.occ.obstacles.ones() > 0 {
             return Err("ContiguousBatchRunner requires obstacle-free, hazard-free board".to_string());
         }
+        let canonical_dimensions = if sim.config.spawn_rule == SpawnRule::CanonicalCombV1 {
+            if cycle.wrap || cycle.width != sim.config.width || cycle.height != sim.config.height
+                || cycle.cycle.iter().enumerate().any(|(rank, &cell)|
+                    canonical_comb_cell(cycle.width, cycle.height, rank as u32) != Some(cell)
+                        || cycle.rank.get(cell as usize).copied() != Some(rank as u32))
+            {
+                return Err("canonical_comb_v1 batching requires the actual canonical comb cycle".to_string());
+            }
+            Some((cycle.width, cycle.height))
+        } else { None };
+        // Freeze verified canonical turn counts once, so per-food advancement
+        // remains O(1) and does not silently depend on another supplied table.
+        let canonical_turn_prefix = if canonical_dimensions.is_some() {
+            let mut prefix = vec![0u64; cycle.len() + 1];
+            let n = cycle.len();
+            for i in 0..n {
+                let prev = cycle.cycle[(i + n - 1) % n];
+                let here = cycle.cycle[i];
+                let next = cycle.cycle[(i + 1) % n];
+                let incoming = dir_between_indices(prev, here, cycle.width, cycle.height, false)
+                    .ok_or("invalid canonical incoming step")?;
+                let outgoing = dir_between_indices(here, next, cycle.width, cycle.height, false)
+                    .ok_or("invalid canonical outgoing step")?;
+                prefix[i + 1] = prefix[i] + u64::from(incoming != outgoing);
+            }
+            Some(std::sync::Arc::from(prefix))
+        } else { None };
         let tail = sim.body.tail().ok_or("empty body")?;
         let head = sim.body.head().ok_or("empty body")?;
         let food_rank = sim.food_cell.map(|c| cycle.rank[c as usize] as usize);
@@ -115,12 +151,36 @@ impl ContiguousBatchRunner {
             resets: sim.resets,
             rng: sim.rng.clone(),
             terminal: sim.terminal,
+            spawn_rule: sim.config.spawn_rule,
+            canonical_dimensions,
+            canonical_turn_prefix,
         })
+    }
+
+    fn turns_for_steps(&self, cycle: &CycleTable, from: usize, steps: u64) -> u64 {
+        if let Some(prefix) = &self.canonical_turn_prefix {
+            let n = prefix.len() - 1;
+            let laps = steps / n as u64;
+            let rem = (steps % n as u64) as usize;
+            let end = from + rem;
+            let lap = prefix[n];
+            let partial = if end <= n { prefix[end] - prefix[from] }
+                else { lap - prefix[from] + prefix[end - n] };
+            laps * lap + partial
+        } else {
+            cycle.turns_for_steps(from, steps)
+        }
     }
 
     /// Advances up to the next food consumption (one proven batch skip + one food-eat step).
     /// Returns `(batched_steps_skipped, ate_food)`!
     pub fn advance_to_next_food(&mut self, cycle: &CycleTable) -> Result<(u64, bool), String> {
+        if let Some((width, height)) = self.canonical_dimensions {
+            if cycle.width != width || cycle.height != height || cycle.wrap
+                || cycle.len() != (width as usize) * (height as usize) {
+                return Err("canonical_comb_v1 batch geometry changed".to_string());
+            }
+        }
         if self.terminal.is_some() {
             return Ok((0, false));
         }
@@ -145,7 +205,7 @@ impl ContiguousBatchRunner {
 
         let skip = (dist_to_food - 1) as u64;
         if skip > 0 {
-            self.turns += cycle.turns_for_steps(self.r_head, skip);
+            self.turns += self.turns_for_steps(cycle, self.r_head, skip);
             self.r_head = (self.r_head + skip as usize) % n;
             self.r_tail = (self.r_tail + skip as usize) % n;
             self.tick += skip;
@@ -153,7 +213,7 @@ impl ContiguousBatchRunner {
         }
 
         // Now execute the 1 raw step onto food at f_rank!
-        self.turns += cycle.turns_for_steps(self.r_head, 1);
+        self.turns += self.turns_for_steps(cycle, self.r_head, 1);
         self.r_head = f_rank;
         // Tail does NOT vacate because growth_per_food == 1
         self.len += 1;
@@ -182,6 +242,18 @@ impl ContiguousBatchRunner {
         cycle: &CycleTable,
         track_heatmap: bool,
     ) -> Result<DenseSim, String> {
+        if base_config.spawn_rule != self.spawn_rule {
+            return Err("batch materialization cannot change food spawn protocol".to_string());
+        }
+        if let Some((width, height)) = self.canonical_dimensions {
+            if cycle.width != width || cycle.height != height || cycle.wrap
+                || cycle.len() != (width as usize) * (height as usize)
+                || cycle.cycle.iter().enumerate().any(|(rank, &cell)|
+                    canonical_comb_cell(width, height, rank as u32) != Some(cell))
+            {
+                return Err("canonical_comb_v1 materialization requires the canonical comb cycle".to_string());
+            }
+        }
         let n = cycle.len();
         let mut body_cells = Vec::with_capacity(self.len);
         for i in 0..self.len {
@@ -226,12 +298,13 @@ pub struct BatchEndpointAudit {
     pub batched_next_food: Option<u32>,
     pub rng_matches: bool,
     pub free_pool_order_matches: bool,
+    pub free_pool_order_relevant: bool,
 }
 
 impl BatchEndpointAudit {
     pub fn exact_replay_match(&self) -> bool {
         self.raw_next_food == self.batched_next_food
-            && self.rng_matches && self.free_pool_order_matches
+            && self.rng_matches && (!self.free_pool_order_relevant || self.free_pool_order_matches)
     }
 }
 
@@ -275,8 +348,9 @@ pub fn audit_contiguous_batch_endpoint(
         raw_next_food: raw.food_cell,
         batched_next_food: materialized.food_cell,
         rng_matches: raw.rng == materialized.rng,
-        // Pool order is future-relevant: it maps the next uniform RNG draw
-        // to a cell. A reconstructed occupancy mask alone is insufficient.
+        // Legacy pool order remains future-relevant. The explicit canonical
+        // profile instead derives free rank from actual occupancy and head.
+        free_pool_order_relevant: start_sim.config.spawn_rule != SpawnRule::CanonicalCombV1,
         free_pool_order_matches: raw.occ.free_pool.free_slice()
             == materialized.occ.free_pool.free_slice(),
     })
@@ -335,4 +409,61 @@ mod endpoint_audit_tests {
         assert_eq!(audit.batched_next_food, None);
         assert!(audit.exact_replay_match());
     }
+
+    #[test]
+    fn canonical_comb_native_raw_batch_and_materialized_future_agree() {
+        for (w, h) in [(6, 4), (4, 5), (3, 4)] {
+            let cycle = CycleTable::build(w, h, false, CyclePattern::CombHorizontal).unwrap();
+            let (body, dir) = cycle.aligned_initial_body(3);
+            for seed in 0..24 {
+                let mut cfg = SimConfig::standard_board(w, h, seed);
+                cfg.spawn_rule = SpawnRule::CanonicalCombV1;
+                let mut raw = DenseSim::with_initial_body(cfg.clone(), &body, dir, false).unwrap();
+                let mut runner = ContiguousBatchRunner::from_contiguous_sim(&raw, &cycle).unwrap();
+                for _ in 0..cycle.len() {
+                    if raw.terminal.is_some() { break; }
+                    let audit = audit_contiguous_batch_endpoint(&raw, &cycle).unwrap();
+                    assert!(!audit.free_pool_order_relevant);
+                    assert!(audit.exact_replay_match(), "seed {seed}, dimensions {w}x{h}");
+                    let (skipped, ate) = runner.advance_to_next_food(&cycle).unwrap();
+                    assert!(ate);
+                    for _ in 0..=skipped {
+                        raw.step(cycle.dir_at(raw.body.head().unwrap()));
+                    }
+                    let mut restored = runner.materialize_dense_sim(cfg.clone(), &cycle, false).unwrap();
+                    // Proven batching intentionally changes raw/batch attribution, not game state.
+                    assert_eq!(raw.tick, restored.tick);
+                    assert_eq!(raw.body.to_vec_tail_to_head(), restored.body.to_vec_tail_to_head());
+                    assert_eq!(raw.food_cell, restored.food_cell);
+                    assert_eq!(raw.rng, restored.rng);
+                    assert_eq!(raw.terminal, restored.terminal);
+                    if raw.terminal.is_none() {
+                        let mut literal_next = raw.clone();
+                        let d = cycle.dir_at(raw.body.head().unwrap());
+                        assert_eq!(literal_next.step(d), restored.step(d));
+                        assert_eq!(literal_next.food_cell, restored.food_cell);
+                    }
+                }
+                assert_eq!(raw.terminal, Some(TerminalReason::VictoryFullBoard));
+            }
+        }
+    }
+
+    #[test]
+    fn canonical_comb_batch_rejects_alternate_cycle_and_protocol() {
+        let cycle = CycleTable::build(6, 4, false, CyclePattern::CombVertical).unwrap();
+        let (body, dir) = cycle.aligned_initial_body(3);
+        let mut cfg = SimConfig::standard_board(6, 4, 9);
+        cfg.spawn_rule = SpawnRule::CanonicalCombV1;
+        let sim = DenseSim::with_initial_body(cfg, &body, dir, false).unwrap();
+        assert!(ContiguousBatchRunner::from_contiguous_sim(&sim, &cycle).is_err());
+        let canonical = CycleTable::build(6, 4, false, CyclePattern::CombHorizontal).unwrap();
+        let (body, dir) = canonical.aligned_initial_body(3);
+        let mut cfg = SimConfig::standard_board(6, 4, 9);
+        cfg.spawn_rule = SpawnRule::CanonicalCombV1;
+        let sim = DenseSim::with_initial_body(cfg, &body, dir, false).unwrap();
+        let runner = ContiguousBatchRunner::from_contiguous_sim(&sim, &canonical).unwrap();
+        assert!(runner.materialize_dense_sim(SimConfig::standard_board(6,4,9), &canonical, false).is_err());
+    }
+
 }
