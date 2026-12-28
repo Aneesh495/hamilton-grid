@@ -440,6 +440,12 @@ test("worker certifies each immutable cycle lifecycle once, but revalidates avoi
       assert.equal(row.cert.avoidance.valid,true);
     }
     assert.equal(calls,1,"static million-cell-style verification must not repeat on every snapshot");
+    assert.equal(initial.phaseProfile.staticCacheHit,false);
+    assert.equal(initial.phaseProfile.staticCycleCellsVerified,1024);
+    assert.equal(snap().phaseProfile.staticCacheHit,true);
+    assert.equal(snap().phaseProfile.staticCycleCellsVerified,0);
+    initial.cert.errors.push("forged snapshot error");
+    assert.deepEqual(snap().cert.errors,[],"snapshot mutation must not poison the static cache");
     send({type:"export_ckpt"});
     const saved=messages.at(-1).ckpt,freeIndex=saved.freePoolCells.indexOf(15);
     // Use a free perimeter cell, even if cell 15 is now part of the body.
@@ -468,4 +474,34 @@ test("worker certifies each immutable cycle lifecycle once, but revalidates avoi
     CycleTable.prototype.verifyCertificate=original;
     delete globalThis.self;
   }
+});
+
+
+test("million-cell worker records actual cold and warm certificate phases", async () => {
+  const messages=[];
+  globalThis.self={onmessage:null,postMessage: message=>messages.push(message)};
+  try{
+    await import("../dist/sim/worker.js?million-cert-profile");
+    const send=data=>globalThis.self.onmessage({data});
+    send({type:"init",config:defaultConfig1000()});
+    const cold=messages.at(-1);
+    assert.equal(cold.phaseProfile.staticCycleCellsVerified,1_000_000);
+    assert.ok(!cold.phaseProfile.staticCacheHit);
+    const warm=[];
+    for(let i=0;i<8;i++){
+      send({type:"step",count:10});
+      send({type:"snapshot_request",x0:0,y0:0,vw:32,vh:32,fullGrid:i%2===0});
+      const row=messages.at(-1);
+      assert.equal(row.cert.digestHex,cold.cert.digestHex);
+      assert.equal(row.phaseProfile.staticCycleCellsVerified,0);
+      assert.equal(row.phaseProfile.staticCacheHit,true);
+      warm.push(row.phaseProfile);
+    }
+    const median=key=>warm.map(p=>p[key]).sort((a,b)=>a-b)[Math.floor(warm.length/2)];
+    console.log(JSON.stringify({format:"hamilton-grid-native-worker-phase-v1",cells:1_000_000,
+      coldStaticMs:cold.phaseProfile.staticCertificateMs,warmStaticMedianMs:median("staticCertificateMs"),
+      warmCertificateMedianMs:median("certificateMs"),warmTelemetryMedianMs:median("telemetryMs"),
+      warmPayloadMedianMs:median("payloadMs"),warmBuildMedianMs:median("buildMs"),cachedSamples:warm.length,
+      noTransferOrDraw:true}));
+  }finally{delete globalThis.self;}
 });

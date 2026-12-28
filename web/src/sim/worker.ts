@@ -2,6 +2,7 @@
 // mipmap generation, dense tail-traffic replay, and Transferable GPU snapshots.
 
 import { HamiltonEngine } from "./engine.js";
+import type { CycleTable } from "./cycle.js";
 import {
   charToDir,
   CycleCertificateInfo,
@@ -45,12 +46,20 @@ export interface WorkerSnapshotPayload {
   heat: Uint8Array;
   cycleSample: Array<[number, number]>;
   heatProfile?: { mode: "sparse" | "dense"; scannedCells: number; encodeMs: number };
+  // Worker-side construction timings exclude message transfer and drawing.
+  phaseProfile: {
+    staticCacheHit: boolean; staticCycleCellsVerified: number;
+    staticCertificateMs: number; certificateMs: number; telemetryMs: number;
+    payloadMs: number; buildMs: number;
+  };
 }
 
 let engine = new HamiltonEngine(defaultConfig1000());
 let replayQueue: Dir[] = [];
 let replayIdx = 0;
 let lastInputAck: InputAck | null = null;
+let cachedCycle: CycleTable | null = null;
+let cachedStatic: CycleCertificateInfo | null = null;
 
 let tpsWindowStart = performance.now();
 let tpsWindowTicks = 0;
@@ -103,9 +112,35 @@ function sampleCycleViewport(x0: number, y0: number, vw: number, vh: number): Ar
 }
 
 function buildSnapshot(x0: number, y0: number, vw: number, vh: number, fullGrid: boolean, requestId?: number): WorkerSnapshotPayload {
+  const started = performance.now();
   refreshTps();
-  const cert = engine.certificateInfo();
+  const certStarted = performance.now();
+  // Worker messages cannot mutate a CycleTable in place. Init, rerun and
+  // restore construct new tables; identity therefore invalidates this
+  // worker-local cache. Public CycleTable verification stays uncached.
+  const cycle = engine.cycle;
+  const staticCacheHit = cycle !== null && cachedCycle === cycle && cachedStatic !== null;
+  if (!staticCacheHit) {
+    cachedCycle = cycle;
+    cachedStatic = engine.staticCycleCertificateInfo();
+  }
+  const staticCertificateMs = performance.now() - certStarted;
+  const cert: CycleCertificateInfo = { ...cachedStatic!, errors: [...cachedStatic!.errors] };
+  // Never cache dynamic safety, body or token state.
+  const avoidance = engine.avoidanceCertificateInfo();
+  if (avoidance !== undefined) cert.avoidance = avoidance;
+  const certEnded = performance.now();
   const tel = engine.telemetry(measuredTps);
+  const payloadStarted = performance.now();
+  const phaseProfile = (): WorkerSnapshotPayload["phaseProfile"] => ({
+    staticCacheHit,
+    staticCycleCellsVerified: !staticCacheHit && cycle ? cycle.totalCells : 0,
+    staticCertificateMs,
+    certificateMs: certEnded - certStarted,
+    telemetryMs: payloadStarted - certEnded,
+    payloadMs: performance.now() - payloadStarted,
+    buildMs: performance.now() - started,
+  });
 
   if (fullGrid && engine.occ) {
     const occ = engine.occ;
@@ -129,6 +164,7 @@ function buildSnapshot(x0: number, y0: number, vw: number, vh: number, fullGrid:
       heat: encoded.heat,
       heatProfile,
       cycleSample: [],
+      phaseProfile: phaseProfile(),
     };
   }
 
@@ -148,6 +184,7 @@ function buildSnapshot(x0: number, y0: number, vw: number, vh: number, fullGrid:
     kinds: vp.kinds,
     heat: vp.heat,
     cycleSample: sampleCycleViewport(x0, y0, vw, vh),
+    phaseProfile: phaseProfile(),
   };
 }
 

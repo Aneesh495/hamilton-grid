@@ -92,7 +92,7 @@ try {
   // draw timing. Count only calls on the real grid canvas and 1M-byte planes.
   await send("Page.addScriptToEvaluateOnNewDocument",{source:`(() => {
     const stats=globalThis.hgFrameProbe={draws:0,planeUploads:0,bytes:0,renderer:null,contexts:[],shaderErrors:[],
-      heatProfiles:0,heatScanCells:0,heatEncodeMs:0,sparseHeatProfiles:0,avoidanceRows:[]};
+      heatProfiles:0,heatScanCells:0,heatEncodeMs:0,sparseHeatProfiles:0,avoidanceRows:[],phaseSamples:0,certCacheHits:0,staticCellsVerified:0,staticCertMs:0,certificateMs:0,telemetryMs:0,payloadMs:0,buildMs:0};
     const RealWorker=globalThis.Worker;
     globalThis.Worker=class extends RealWorker{
       constructor(...args){
@@ -115,7 +115,7 @@ try {
           }
           if(row?.type==="snapshot" && row.gridW===1000 && row.gridH===1000 && p){
             stats.heatProfiles++;stats.heatScanCells+=p.scannedCells;stats.heatEncodeMs+=p.encodeMs;
-            if(p.mode==="sparse")stats.sparseHeatProfiles++;
+            if(p.mode==="sparse")stats.sparseHeatProfiles++;\n            const phase=row.phaseProfile;\n            if(phase){stats.phaseSamples++;stats.certCacheHits+=phase.staticCacheHit?1:0;stats.staticCellsVerified+=phase.staticCycleCellsVerified;stats.staticCertMs+=phase.staticCertificateMs;stats.certificateMs+=phase.certificateMs;stats.telemetryMs+=phase.telemetryMs;stats.payloadMs+=phase.payloadMs;stats.buildMs+=phase.buildMs;}
           }
         });
       }
@@ -193,6 +193,16 @@ try {
   watchProfile.heatEncodeMs=watchEnd.heatEncodeMs-watchStart.heatEncodeMs;
   watchProfile.sparseHeatSamples=watchEnd.sparseHeatProfiles-watchStart.sparseHeatProfiles;
   assert.ok(watchProfile.sparseHeatSamples>0,"million-cell early watch should use sparse encoder");
+  const phaseSamples=watchEnd.phaseSamples-watchStart.phaseSamples;
+  assert.ok(phaseSamples>0,"actual worker phase profile missing");
+  assert.equal(watchEnd.certCacheHits-watchStart.certCacheHits,phaseSamples,"warm browser snapshots must reuse static table");
+  assert.equal(watchEnd.staticCellsVerified-watchStart.staticCellsVerified,0,"warm million-cell snapshots must not rescan static certificate");
+  assert.ok(watchStart.staticCellsVerified>=1000000,"actual cold browser certificate verification was not observed");
+  watchProfile.workerPhaseSamples=phaseSamples;
+  for(const key of ["staticCertMs","certificateMs","telemetryMs","payloadMs","buildMs"]){
+    watchProfile[key]=(watchEnd[key]-watchStart[key])/phaseSamples;
+  }
+  watchProfile.staticCellsVerified=watchEnd.staticCellsVerified-watchStart.staticCellsVerified;
   console.log(JSON.stringify({format:"hamilton-grid-million-cell-webgl-profile-v1",...watchProfile}));
   await evaluate("(()=>{const e=document.getElementById('sel-preset');e.value='playable_32x32';e.dispatchEvent(new Event('change',{bubbles:true}));})()");
   await until(async()=>{const s=await state();return s.tick==="0"&&s.length?.includes("1,024")&&s.status==="PAUSED";},"paused manual preset not rendered");

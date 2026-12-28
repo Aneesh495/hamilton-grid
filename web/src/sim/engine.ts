@@ -863,8 +863,8 @@ export class HamiltonEngine {
     };
   }
 
-  certificateInfo(): CycleCertificateInfo {
-    const info: CycleCertificateInfo = this.cycle ? this.cycle.verifyCertificate() : {
+  staticCycleCertificateInfo(): CycleCertificateInfo {
+    return this.cycle ? this.cycle.verifyCertificate() : {
       width: this.config.width,
       height: this.config.height,
       wrap: this.config.topology === "torus_wrap",
@@ -881,15 +881,26 @@ export class HamiltonEngine {
           : "heuristic_search_only",
       errors: ["No Hamiltonian cycle certificate for active topology"],
     };
+  }
+
+  avoidanceCertificateInfo(): CycleCertificateInfo["avoidance"] {
     if (this.config.mode === "total_token_avoid" && this.config.policy === "token_avoid_certified") {
       const ring = this.activeAvoidanceRoute();
-      info.avoidance = {
+      return {
         valid: ring !== null,
         routeCells: ring?.length ?? 0,
         bodyLength: this.body?.len ?? 0,
         freeHeadroom: ring ? ring.length - this.body!.len : 0,
       };
     }
+    return undefined;
+  }
+
+  certificateInfo(): CycleCertificateInfo {
+    // Direct callers retain independent verification on every invocation.
+    const info = this.staticCycleCertificateInfo();
+    const avoidance = this.avoidanceCertificateInfo();
+    if (avoidance !== undefined) info.avoidance = avoidance;
     return info;
   }
 
