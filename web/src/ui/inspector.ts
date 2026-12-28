@@ -44,6 +44,7 @@ export class CertificateInspector {
           <tr><td>Hamiltonian geometry pattern</td><td><code>${escapeHtml(cert.pattern)}</code> (wrap=${cert.wrap})</td></tr>
           <tr><td>Full-board geometry bijection</td><td>${cert.isBijective}</td></tr>
           <tr><td>4-Adjacency</td><td>${cert.isAdjacent} (closure=${cert.closureAdjacent})</td></tr>
+          <tr><td>Inverse rank / direction table</td><td>${cert.rankConsistent} / ${cert.dirTableConsistent}</td></tr>
           <tr><td>Cycle Digest</td><td><code>${escapeHtml(cert.digestHex)}</code></td></tr>
           <tr><td>Gap to Tail</td><td>${tel.gapToTail.toLocaleString()} (headroom >= ${tel.headroom})</td></tr>
           <tr><td>Last Step Delta</td><td>+${tel.lastDelta.toLocaleString()} (shortcuts=${tel.shortcutsTaken.toLocaleString()})</td></tr>

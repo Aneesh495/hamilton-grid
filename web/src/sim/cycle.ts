@@ -1,7 +1,7 @@
 // Hamiltonian cycle constructors, independent certificate checker, parity solvability
 // analyzer, and certified safe shortcut engine matching Rust hg-cycle.
 
-import { areAdjacent, DenseOccupancy, dirBetweenIndices, stepIndex } from "./occupancy.js";
+import { DenseOccupancy, dirBetweenIndices, stepIndex } from "./occupancy.js";
 import {
   CellKind,
   CycleCertificateInfo,
@@ -38,12 +38,14 @@ export class CycleTable {
     this.rank.fill(0xffff_ffff);
     this.nextDir = new Uint8Array(this.totalCells);
 
-    for (let i = 0; i < this.totalCells; i++) {
-      this.rank[this.cycle[i]] = i;
+    for (let i = 0; i < this.cycle.length; i++) {
+      const cell = this.cycle[i];
+      if (cell < this.totalCells) this.rank[cell] = i;
     }
-    for (let i = 0; i < this.totalCells; i++) {
+    for (let i = 0; i < this.cycle.length; i++) {
       const a = this.cycle[i];
-      const b = this.cycle[(i + 1) % this.totalCells];
+      const b = this.cycle[(i + 1) % this.cycle.length];
+      if (a >= this.totalCells || b >= this.totalCells) continue;
       const d = dirBetweenIndices(a, b, width, height, wrap);
       this.nextDir[a] = d ?? Dir.Right;
     }
@@ -122,52 +124,72 @@ export class CycleTable {
 
   verifyCertificate(): CycleCertificateInfo {
     const n = this.totalCells;
+    const width = this.width, height = this.height;
+    const common = { width, height, wrap: this.wrap, pattern: this.pattern, totalCells: n };
+    if (width < 2 || height < 2) {
+      return { ...common, isBijective: false, isAdjacent: false, closureAdjacent: false,
+        rankConsistent: false, dirTableConsistent: false, digestHex: "0000000000000000",
+        valid: false, solvability: "heuristic_search_only", errors: ["cycle grid dimensions must both be at least two"] };
+    }
+
     const seen = new Uint8Array(n);
     let isBijective = this.cycle.length === n;
     const errors: string[] = [];
+    if (!isBijective) errors.push(`cycle length ${this.cycle.length} != expected ${n}`);
 
     for (let i = 0; i < this.cycle.length; i++) {
       const c = this.cycle[i];
       if (c >= n || seen[c]) {
         isBijective = false;
-        if (errors.length < 8) errors.push(`duplicate or out-of-range cell ${c}`);
+        if (errors.length < 16) errors.push(`duplicate or out-of-range cell ${c}`);
       } else {
         seen[c] = 1;
       }
     }
+    if (seen.includes(0)) {
+      isBijective = false;
+      if (errors.length < 16) errors.push("cycle misses at least one grid cell");
+    }
     let isAdjacent = true;
     let closureAdjacent = true;
-    for (let i = 0; i < n; i++) {
+    let dirTableConsistent = this.nextDir.length === n;
+    let rankConsistent = this.rank.length === n;
+    for (let i = 0; i < this.cycle.length; i++) {
       const a = this.cycle[i];
-      const b = this.cycle[(i + 1) % n];
-      if (!areAdjacent(a, b, this.width, this.height, this.wrap)) {
-        if (i + 1 === n) closureAdjacent = false;
+      const b = this.cycle[(i + 1) % this.cycle.length];
+      const expected = a < n && b < n ? dirBetweenIndices(a, b, width, height, this.wrap) : null;
+      if (expected === null) {
+        if (i + 1 === this.cycle.length) closureAdjacent = false;
         else isAdjacent = false;
-        if (errors.length < 8) errors.push(`non-adjacent step ${a}->${b}`);
+        if (errors.length < 16) errors.push(`non-adjacent step ${a}->${b}`);
+      } else if (dirTableConsistent && this.nextDir[a] !== expected) {
+        dirTableConsistent = false;
+        if (errors.length < 16) errors.push(`next_dir mismatch at cell ${a}`);
+      }
+    }
+    if (rankConsistent && isBijective) {
+      for (let i = 0; i < n; i++) {
+        const c = this.cycle[i];
+        if (this.rank[c] !== i) {
+          rankConsistent = false;
+          if (errors.length < 16) errors.push(`rank mismatch at cell ${c}`);
+          break;
+        }
       }
     }
 
     let digest = 0xcbf2_9ce4_8422_2325n;
     const MASK64 = 0xffff_ffff_ffff_ffffn;
-    for (let i = 0; i < n; i++) {
-      digest ^= BigInt(this.cycle[i]);
+    // Hash the supplied sequence, not nonexistent or truncated cells.
+    for (const c of this.cycle) {
+      digest ^= BigInt(c);
       digest = (digest * 0x1000_0000_01b3n) & MASK64;
     }
-
-    return {
-      width: this.width,
-      height: this.height,
-      wrap: this.wrap,
-      pattern: this.pattern,
-      totalCells: n,
-      isBijective,
-      isAdjacent,
-      closureAdjacent,
-      digestHex: digest.toString(16).padStart(16, "0"),
-      valid: isBijective && isAdjacent && closureAdjacent && errors.length === 0,
-      solvability: "certified_cycle",
-      errors,
-    };
+    const valid = isBijective && isAdjacent && closureAdjacent && rankConsistent &&
+      dirTableConsistent && errors.length === 0;
+    return { ...common, isBijective, isAdjacent, closureAdjacent, rankConsistent, dirTableConsistent,
+      digestHex: digest.toString(16).padStart(16, "0"), valid,
+      solvability: valid ? "certified_cycle" : "heuristic_search_only", errors };
   }
 
   byteSize(): number {
