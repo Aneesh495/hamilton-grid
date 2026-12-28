@@ -24,6 +24,7 @@ import {
 } from "../sim/types.js";
 import { WorkerRequest, WorkerSnapshotPayload } from "../sim/worker.js";
 import { ArenaHudPanel } from "./arena_hud.js";
+import { FrameExchange } from "./frame_exchange.js";
 import { SynthAudio } from "./audio.js";
 import { FrameBudgetTracker } from "./benchmark_compare.js";
 import { runInBrowserDiagnostics } from "./benchmark_panel.js";
@@ -85,16 +86,13 @@ export class HamiltonApp {
   private dragLastY = 0;
 
   private latestSnap: WorkerSnapshotPayload | null = null;
-  private pendingManualDir: Dir | null = null;
-  private pendingInputTimeMs: number | null = null;
-  private lastInputLatencyMs = 0;
+  private readonly exchange = new FrameExchange();
   private lastFoodsEaten = 0;
   private lastTerminal: string | null = null;
 
   private fpsCounterFrames = 0;
   private fpsWindowStart = performance.now();
   private measuredFps = 60;
-  private snapshotInFlight = false;
 
   constructor() {
     this.baseCanvas = document.getElementById("grid-canvas") as HTMLCanvasElement;
@@ -183,13 +181,14 @@ export class HamiltonApp {
     this.worker.postMessage(req);
   }
 
-  private handleWorkerMessage(data: WorkerSnapshotPayload | { type: string; ckpt?: SimCheckpointJson }): void {
+  private handleWorkerMessage(data: WorkerSnapshotPayload | { type: string; ckpt?: SimCheckpointJson; requestId?: number | undefined }): void {
     if (data.type === "ckpt_restore_error") {
-      this.snapshotInFlight = false;
+      if (!this.exchange.receive(data.requestId)) return;
       this.showBanner((data as { type: string; message: string }).message, true);
       return;
     }
     if (data.type === "ckpt_restored") {
+      if (!this.exchange.isCurrent(data.requestId)) return;
       const restored = data as { type: string; config: SimConfig; tick: number };
       this.config = restored.config;
       this.syncControlsFromConfig();
@@ -226,7 +225,7 @@ export class HamiltonApp {
 
     if (data.type === "snapshot") {
       const snap = data as WorkerSnapshotPayload;
-      this.snapshotInFlight = false;
+      if (!this.exchange.receive(snap.requestId)) return;
       this.latestSnap = snap;
       const tel = snap.telemetry;
 
@@ -281,43 +280,13 @@ export class HamiltonApp {
       this.fpsWindowStart = ts;
     }
 
-    if (this.running) {
-      this.postWorker({
-        type: "step",
-        count: this.stepsPerFrame,
-        dir: this.pendingManualDir ?? undefined,
-      });
-      this.pendingManualDir = null;
-    }
-
-    if (!this.snapshotInFlight) {
-      this.snapshotInFlight = true;
-      const fullGrid =
-        this.config.mode !== "infinite_arena" &&
-        this.config.width > 0 &&
-        this.config.width <= 1000 &&
-        this.viewMaxX - this.viewMinX > 64;
-      const x0 = Math.floor(this.viewMinX) - 2;
-      const y0 = Math.floor(this.viewMinY) - 2;
-      const vw = Math.min(1000, Math.ceil(this.viewMaxX - this.viewMinX) + 4);
-      const vh = Math.min(1000, Math.ceil(this.viewMaxY - this.viewMinY) + 4);
-      this.postWorker({
-        type: "snapshot_request",
-        x0,
-        y0,
-        vw: Math.max(16, vw),
-        vh: Math.max(16, vh),
-        fullGrid,
-      });
-    }
-
+    // Render the acknowledged snapshot before dispatching another input.
+    // The acknowledgement identifies a worker result, not arbitrary stale pixels.
     if (this.latestSnap) {
       this.drawFrame(this.latestSnap, ts * 0.001);
-      if (this.pendingInputTimeMs !== null) {
-        this.lastInputLatencyMs = performance.now() - this.pendingInputTimeMs;
-        this.pendingInputTimeMs = null;
-      }
+      if (this.exchange.observeDraw(this.latestSnap.inputAck, performance.now())) this.updateLatencyHud();
     }
+    this.pumpWorker();
 
     requestAnimationFrame((nextTs) => this.frameLoop(nextTs));
   }
@@ -515,7 +484,7 @@ export class HamiltonApp {
     setText("hud-resets", `${tel.resets} / ${tel.deaths}`);
     setText("hud-tps", `${formatCompact(tel.tpsMeasured)}/s`);
     setText("hud-fps", `${this.measuredFps.toFixed(1)} FPS`);
-    setText("hud-latency", `${this.lastInputLatencyMs.toFixed(2)} ms`);
+    this.updateLatencyHud();
     setText("hud-status", tel.terminal ? tel.terminal.toUpperCase() : this.running ? "RUNNING" : "PAUSED");
 
     const tpsCanvas = document.getElementById("chart-tps") as HTMLCanvasElement | null;
@@ -674,12 +643,15 @@ export class HamiltonApp {
   }
 
   private restartSimulation(): void {
+    const requestId = this.exchange.beginLifecycle();
+    this.latestSnap = null;
+    this.updateLatencyHud();
     this.tpsChart.clear();
     this.fpsChart.clear();
     this.lastFoodsEaten = 0;
     this.lastTerminal = null;
     this.fitFullGrid();
-    this.postWorker({ type: "init", config: this.config });
+    this.postWorker({ type: "init", config: this.config, requestId });
   }
 
   private bindControls(): void {
@@ -764,10 +736,8 @@ export class HamiltonApp {
     document.getElementById("btn-step")?.addEventListener("click", () => {
       this.running = false;
       setText("btn-play-pause", "Resume");
-      this.pendingInputTimeMs = performance.now();
-      this.postWorker({ type: "step", count: 1, dir: this.pendingManualDir ?? undefined });
-      this.pendingManualDir = null;
-      this.requestImmediateSnapshot();
+      this.exchange.queueInput(performance.now());
+      this.updateLatencyHud();
     });
     document.getElementById("btn-reset")?.addEventListener("click", () => this.restartSimulation());
     document.getElementById("btn-fit")?.addEventListener("click", () => {
@@ -835,7 +805,6 @@ export class HamiltonApp {
     window.addEventListener("keydown", (ev) => {
       const tag = (ev.target as HTMLElement | null)?.tagName ?? "";
       if (tag === "INPUT" || tag === "SELECT") return;
-      this.pendingInputTimeMs = performance.now();
       switch (ev.key) {
         case "ArrowUp":
         case "w":
@@ -946,22 +915,37 @@ export class HamiltonApp {
   }
 
   private triggerManualDir(d: Dir): void {
-    this.pendingInputTimeMs = performance.now();
-    this.pendingManualDir = d;
+    this.exchange.queueInput(performance.now(), d);
+    this.updateLatencyHud();
     if (this.config.policy !== "manual") {
       this.config.policy = "manual";
       const policySel = document.getElementById("sel-policy") as HTMLSelectElement | null;
       if (policySel) policySel.value = "manual";
       this.postWorker({ type: "set_policy", policy: "manual" });
     }
-    if (!this.running) {
-      this.postWorker({ type: "step", count: 1, dir: d });
-      this.pendingManualDir = null;
-      this.requestImmediateSnapshot();
-    }
   }
 
-  private requestImmediateSnapshot(): void {
+  private updateLatencyHud(): void {
+    const sample = this.exchange.latencyMs;
+    const status = this.exchange.status;
+    setText("hud-latency", sample !== null ? `${sample.toFixed(2)} ms`
+      : status === "idle" ? "Not measured" : status === "no_step" ? "No step" : status);
+  }
+
+  private pumpWorker(): void {
+    // One step/snapshot pair at most. Do not enqueue automatic steps while
+    // the worker still owes the preceding snapshot (or lifecycle result).
+    const requestId = this.exchange.reserve();
+    if (requestId === null) return;
+    const input = this.exchange.takeInput();
+    if (this.running || input) {
+      this.postWorker({
+        type: "step",
+        count: input ? 1 : this.stepsPerFrame,
+        dir: input?.dir,
+        ...(input ? { inputSeq: input.seq } : {}),
+      });
+    }
     const fullGrid =
       this.config.mode !== "infinite_arena" &&
       this.config.width > 0 &&
@@ -973,6 +957,7 @@ export class HamiltonApp {
     const vh = Math.min(1000, Math.ceil(this.viewMaxY - this.viewMinY) + 4);
     this.postWorker({
       type: "snapshot_request",
+      requestId,
       x0,
       y0,
       vw: Math.max(16, vw),
@@ -1015,8 +1000,10 @@ export class HamiltonApp {
 
   private restoreCheckpoint(ckpt: SimCheckpointJson): void {
     this.running = false;
-    this.pendingManualDir = null;
-    this.postWorker({ type: "restore_ckpt", ckpt });
+    const requestId = this.exchange.beginLifecycle();
+    this.latestSnap = null;
+    this.updateLatencyHud();
+    this.postWorker({ type: "restore_ckpt", ckpt, requestId });
     this.showBanner("Checking checkpoint...", false);
   }
 
