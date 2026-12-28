@@ -44,3 +44,26 @@ fn canonical_index_bench_cli_emits_exact_selection_evidence() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), report);
     let _ = std::fs::remove_file(&path);
 }
+
+
+#[test]
+fn canonical_window_check_cli_reports_actual_raw_ticks_and_bounds() {
+    let path = std::env::temp_dir().join(format!("hg-window-check-{}.json", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let run = Command::new(env!("CARGO_BIN_EXE_hamilton-grid"))
+        .args(["canonical-window-check", "--width", "20", "--height", "14", "--ticks", "10", "--seed", "71", "--out"])
+        .arg(&path).output().unwrap();
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    let report = std::fs::read_to_string(&path).unwrap();
+    assert!(report.contains("canonical_raw_window_v1"));
+    assert_eq!(report.matches("\"audited_raw_ticks\": 10").count(), 6);
+    assert_eq!(report.matches("\"elapsed_ns_decimal\"").count(), 6);
+    assert_eq!(report.matches("\"uniform_free_cell\"").count(), 3);
+    assert_eq!(report.matches("\"canonical_comb_v1\"").count(), 3);
+    let invalid = Command::new(env!("CARGO_BIN_EXE_hamilton-grid"))
+        .args(["canonical-window-check", "--width", "5", "--height", "5", "--out"])
+        .arg(&path).output().unwrap();
+    assert!(!invalid.status.success());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), report);
+    let _ = std::fs::remove_file(&path);
+}
