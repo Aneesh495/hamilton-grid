@@ -306,3 +306,16 @@ test("actual WebGL controller uploads immutable snapshot once across 100 draws",
     assert.equal(uploads.length,5,"lifecycle reset cannot reuse previous texture");
   } finally {globalThis.window=savedWindow;}
 });
+
+test("dense heat counters saturate instead of wrapping after repeated head visits", async () => {
+  const {DenseOccupancy}=await import("../dist/sim/occupancy.js");
+  const {CellKind}=await import("../dist/sim/types.js");
+  const occ=new DenseOccupancy(4,4);
+  occ.markSnake(0,CellKind.Head);
+  // Seed the last representable count without billions of synthetic visits.
+  occ.heatmap[0]=0xffffffff;
+  occ.maxHeat=0xffffffff;
+  occ.markSnake(0,CellKind.Head);
+  assert.equal(occ.heatmap[0],0xffffffff,"visited cell must not become cold after counter overflow");
+  assert.equal(occ.maxHeat,0xffffffff,"normalization maximum remains representable");
+});
