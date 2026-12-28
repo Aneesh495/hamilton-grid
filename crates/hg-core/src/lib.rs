@@ -362,5 +362,30 @@ mod tests {
         assert!(sim.pickups_eaten > 20);
         assert_eq!(audit.steps_audited, 512);
         assert_eq!(sim.raw_ticks, 512);
+        eprintln!("pickup scalar parity: {} actual ticks, {} pickups, fixed length {}",
+            sim.raw_ticks, sim.pickups_eaten, sim.body.len());
+    }
+
+    #[test]
+    fn test_scalar_rejects_impossible_pickup_observations() {
+        let mut cfg = SimConfig::no_growth_board(4, 4, 71, 0);
+        cfg.non_growth_pickup_count = 1;
+        cfg.initial_length = 3;
+        let mut sim = DenseSim::with_initial_body_empty(cfg, &[0,1,2], Dir::Right, false).unwrap();
+        sim.occ.place_item(3, CellKind::Pickup);
+        sim.pickup_cells.push(3);
+        let start = OracleSim::from_snapshot(&sim.snapshot()).unwrap();
+        for replacement in [None, Some(WorldPos::new(3,0)), Some(WorldPos::new(4,0)),
+            Some(WorldPos::new(1,0))] {
+            let mut oracle = start.clone();
+            assert!(oracle.step_with_observed_items(Dir::Right, None, replacement).is_err());
+        }
+        let mut oracle = start.clone();
+        let out = oracle.step_with_observed_items(Dir::Right, None, Some(WorldPos::new(0,0))).unwrap();
+        assert!(out.ate_pickup);
+        assert_eq!(oracle.pickups_eaten, 1);
+        assert!(oracle.pickups.contains(&WorldPos::new(0,0)), "vacated tail is now free");
+        let mut oracle = start.clone();
+        assert!(oracle.step_with_observed_items(Dir::Down, None, Some(WorldPos::new(0,3))).is_err());
     }
 }

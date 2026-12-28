@@ -65,7 +65,8 @@ fn check_variant(dir: &Path, variant: &JsonValue, collection: bool) -> Result<()
         return Err(format!("{file}: reported ticks, mode, length or terminal state disagree"));
     }
     if collection {
-        if counter(variant,"foods_eaten") != Some(cp.foods_eaten)
+        if counter(variant,"oracle_steps") != Some(ticks)
+            || counter(variant,"foods_eaten") != Some(cp.foods_eaten)
             || counter(variant,"pickups_eaten") != Some(cp.pickups_eaten) {
             return Err("collection checkpoint counters disagree".into());
         }
@@ -142,7 +143,8 @@ pub fn audit_soak_directory(soak_dir: &Path) -> SoakAuditResult {
             let a = counter(hb,"avoid_ticks").ok_or("missing heartbeat avoidance progress")?;
             let food = counter(hb,"collection_foods").ok_or("missing heartbeat food counter")?;
             let pickups = counter(hb,"collection_pickups").ok_or("missing heartbeat pickup counter")?;
-            if m <= prev_m || u <= prev_u || m > elapsed || u > end || (u-start-m).abs() > 2.0
+            if counter(hb,"collection_oracle_steps") != Some(c)
+                || m <= prev_m || u <= prev_u || m > elapsed || u > end || (u-start-m).abs() > 2.0
                 || c <= prev_col || a <= prev_av || c > col_ticks || a > av_ticks
                 || food < prev_food || pickups < prev_pickup || food > col_foods || pickups > col_pickups
                 || counter(hb,"collection_deaths") != Some(0) || counter(hb,"avoid_deaths") != Some(0) {
