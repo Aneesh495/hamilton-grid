@@ -4,7 +4,7 @@ Hamilton Grid is a zero-dependency Rust simulation engine and TypeScript/WebGL2 
 
 ## Prerelease Status and Honest Gate Accounting
 
-This release is published as a prerelease (`v0.9.0-rc.1`). Gates 1, 2, 4, and 5 plus the continuous 60-second pilot soak pass completely with independent cryptographic and scalar-oracle replay verification. **Gate 3 (24-hour / 86,400-second continuous real-time wall-clock soak duration) remains open** because a 24-hour real-time run cannot complete inside an interactive build session; full reproduction on a dedicated runner host is available via `make soak-24h`.
+This release is published as a prerelease (`v0.9.0-rc.1`). The historical prerelease recorded passing scoped Gates 1, 2, 4, and 5 and a continuous 60-second pilot soak. The cumulative raw tick count is not a count of independently reconciled ticks, and the legacy swap-index and cycle-rank batch food samplers are not necessarily exact replay equivalents. **Gate 3 (24-hour / 86,400-second continuous real-time wall-clock soak duration) remains open** because a 24-hour real-time run cannot complete inside an interactive build session; full reproduction on a dedicated runner host is available via `make soak-24h`.
 
 | Gate | Scope | Status | Observed Evidence |
 | --- | --- | --- | --- |
@@ -15,6 +15,17 @@ This release is published as a prerelease (`v0.9.0-rc.1`). Gates 1, 2, 4, and 5 
 | **Gate 5** | Live Chrome WebGL2 / WebWorker Playwright E2E suite | **Passed** | `0` console/page/HTTP errors across `1000x1000`, manual WASD/Step, Topology Lab, Heatmap, InfiniteArena |
 
 See full machine-synced numbers in [docs/results.md](docs/results.md) and [STATUS.md](STATUS.md).
+
+### Native canonical-comb replay pilot
+
+The opt-in native `canonical_comb_v1` food rule selects free cells in canonical comb order after the Snake head, independently of the swap-pool permutation. Existing default rule and browser behavior are unchanged. The bounded native check runs each raw step through the independent scalar oracle, independently selects each new food from the oracle's occupied cells, compares optimized batch endpoints, and round-trips checkpoints:
+
+```sh
+cargo run --release -p hg-cli -- canonical-check --width 8 --height 8 --seed 71 --out evidence/canonical_check.json
+```
+
+The command supports bounded dimensions 2–24, at least one even, and up to 2,000,000 actual raw ticks. It reports actual audited raw ticks separately from skipped batch ticks. This pilot does not certify the historical million-cell witness, full raw reconciliation target, browser implementation of the new profile, or 24-hour soak.
+
 
 ## Visual Showcase
 
