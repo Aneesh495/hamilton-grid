@@ -92,6 +92,9 @@ impl DenseSim {
         let h = config.height;
         let total = (w * h) as usize;
         let mut occ = DenseOccupancy::new(w, h, track_heatmap);
+        if config.spawn_rule == SpawnRule::CanonicalCombV1 {
+            occ.enable_canonical_free_index();
+        }
         let mut body = DenseBodyRing::with_capacity(total);
         let rng = DeterministicRng::new(config.rng_kind, config.seed);
 
@@ -178,6 +181,9 @@ impl DenseSim {
         let h = config.height;
         let total = (w * h) as usize;
         let mut occ = DenseOccupancy::new(w, h, track_heatmap);
+        if config.spawn_rule == SpawnRule::CanonicalCombV1 {
+            occ.enable_canonical_free_index();
+        }
         let mut body = DenseBodyRing::with_capacity(total);
         let rng = DeterministicRng::new(config.rng_kind, config.seed);
 
@@ -330,9 +336,10 @@ impl DenseSim {
         }
     }
 
-    // This is a rank scan over the actual occupancy, including noncontiguous
-    // bodies after legal shortcuts. The uniform draw is independent of the
-    // swap-index pool's ordering. A contiguous batch may use closed-form rank selection.
+    // Indexed canonical ranking handles noncontiguous bodies after legal shortcuts.
+    // The uniform draw remains independent of swap-index pool ordering. The literal
+    // scan is retained when the index is absent or its count/selected cell fails
+    // a cheap consistency check. The mutation API is the supported state boundary.
     fn sample_canonical_comb(&mut self) -> Option<u32> {
         use crate::comb_spawn::{canonical_comb_cell, canonical_comb_rank};
         let width = self.config.width;
@@ -342,6 +349,9 @@ impl DenseSim {
         let free = self.occ.free_pool.free_count();
         if free == 0 { return None; }
         let mut pick = self.rng.uniform_u32(free);
+        if let Some(cell) = self.occ.canonical_free_after(head, pick) {
+            return Some(cell);
+        }
         for offset in 1..n {
             let rank = (head + offset) % n;
             let cell = canonical_comb_cell(width, height, rank)?;
