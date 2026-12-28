@@ -178,3 +178,15 @@ checkpoints scan the entire board, round-trip, and continue from restored native
 state. A natural early victory reports fewer raw ticks rather than claiming the
 requested count. This measures game simulation plus the independent checker,
 not real-time rendering or the 24-hour no-growth acceptance gate.
+
+For mid-, high-, and near-full occupancy growing native continuations:
+```sh
+cargo run --release -p hg-cli -- canonical-growth-windows --width 1000 --height 1000 --seed 71 --ticks 10000000 --out /tmp/canonical-growth-windows.json
+```
+The batch preparation is separately audited and excluded from the physical
+denominator. Each independent window starts at a restored checkpoint, verifies
+each movement, growth, RNG transition and touched occupancy, and scans and
+restores the complete state every two million physical steps and at completion.
+Near-full victory may occur before the per-window limit. The report gives
+separate starting and ending modeled ticks, observed raw movement and memory
+and wall-clock measurements; this is not a real-time no-growth soak.

@@ -108,3 +108,25 @@ fn canonical_raw_campaign_cli_distinguishes_requested_from_achieved() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(),report);
     let _=std::fs::remove_file(path);
 }
+
+#[test]
+fn canonical_growth_windows_cli_reports_only_physical_continuation_ticks() {
+    let path=std::env::temp_dir().join(format!("hg-growth-windows-{}.json",std::process::id()));
+    let _=std::fs::remove_file(&path);
+    let run=Command::new(env!("CARGO_BIN_EXE_hamilton-grid"))
+        .args(["canonical-growth-windows","--width","6","--height","4","--ticks","8","--seed","71","--out"])
+        .arg(&path).output().unwrap();
+    assert!(run.status.success(),"{}",String::from_utf8_lossy(&run.stderr));
+    let report=std::fs::read_to_string(&path).unwrap();
+    assert!(report.contains("canonical_growth_windows_v1"));
+    assert!(report.contains("total_physical_raw_ticks"));
+    assert!(report.contains("actual_growth_events"));
+    assert!(report.contains("modeled_tick"));
+    assert!(report.contains("\"physical_batch_ticks\": \"0\""));
+    let invalid=Command::new(env!("CARGO_BIN_EXE_hamilton-grid"))
+        .args(["canonical-growth-windows","--ticks","10000001","--out"])
+        .arg(&path).output().unwrap();
+    assert!(!invalid.status.success());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),report);
+    let _=std::fs::remove_file(path);
+}

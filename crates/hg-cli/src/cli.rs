@@ -49,6 +49,13 @@ pub enum Command {
         ticks: u64,
         out: String,
     },
+    CanonicalGrowthWindows {
+        width: u32,
+        height: u32,
+        seed: u64,
+        ticks: u64,
+        out: String,
+    },
     Bench {
         out: String,
         seed: u64,
@@ -210,6 +217,13 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
             seed: parse_u64(&kv, "seed", 71)?,
             ticks: parse_u64(&kv, "ticks", 100_000_000)?,
             out: kv.get("out").cloned().unwrap_or_else(|| "evidence/canonical_raw_campaign.json".to_string()),
+        }),
+        "canonical-growth-windows" => Ok(Command::CanonicalGrowthWindows {
+            width: parse_u32(&kv, "width", 1000)?,
+            height: parse_u32(&kv, "height", 1000)?,
+            seed: parse_u64(&kv, "seed", 71)?,
+            ticks: parse_u64(&kv, "ticks", 10_000_000)?,
+            out: kv.get("out").cloned().unwrap_or_else(|| "evidence/canonical_growth_windows.json".to_string()),
         }),
         "bench" => Ok(Command::Bench {
             out: kv
@@ -411,6 +425,7 @@ Usage:
   hamilton-grid canonical-window-check [--width N] [--height N] [--ticks N] [--seed S] [--out FILE]
   hamilton-grid canonical-full-fill [--width N] [--height N] [--seed S] [--out FILE]
   hamilton-grid canonical-raw-campaign [--width N] [--height N] [--seed S] [--ticks N] [--out FILE]
+  hamilton-grid canonical-growth-windows [--width N] [--height N] [--seed S] [--ticks N] [--out FILE]
   hamilton-grid bench [--out PATH] [--seed S]
   hamilton-grid soak [--duration-secs N] [--seed S] [--out-dir DIR]
   hamilton-grid acceptance [--out-dir DIR] [--soak-secs N]
