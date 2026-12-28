@@ -81,6 +81,8 @@ fn main() -> ExitCode {
             canonical_window::run(width, height, ticks, seed, Path::new(&out)),
         Command::CanonicalFullFill { width, height, seed, out } =>
             canonical_fill::run(width, height, seed, Path::new(&out)),
+        Command::CanonicalRawCampaign { width, height, seed, ticks, out } =>
+            canonical_fill::run_raw(width, height, seed, ticks, Path::new(&out)),
         Command::Bench { out, seed } => bench::run_bench(Path::new(&out), seed).map(|_| ()),
         Command::Soak {
             duration_secs,

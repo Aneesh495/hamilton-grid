@@ -89,3 +89,22 @@ fn canonical_full_fill_cli_preserves_actual_vs_modeled_accounting() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(),report);
     let _=std::fs::remove_file(path);
 }
+
+#[test]
+fn canonical_raw_campaign_cli_distinguishes_requested_from_achieved() {
+    let path=std::env::temp_dir().join(format!("hg-raw-campaign-{}.json",std::process::id()));
+    let _=std::fs::remove_file(&path);
+    let run=Command::new(env!("CARGO_BIN_EXE_hamilton-grid"))
+        .args(["canonical-raw-campaign","--width","6","--height","4","--ticks","8","--seed","71","--out"])
+        .arg(&path).output().unwrap();
+    assert!(run.status.success(),"{}",String::from_utf8_lossy(&run.stderr));
+    let report=std::fs::read_to_string(&path).unwrap();
+    assert!(report.contains("\"independently_simulated_raw_ticks\": \"8\""));
+    assert!(report.contains("\"batched_ticks\": \"0\""));
+    let invalid=Command::new(env!("CARGO_BIN_EXE_hamilton-grid"))
+        .args(["canonical-raw-campaign","--ticks","100000001","--out"])
+        .arg(&path).output().unwrap();
+    assert!(!invalid.status.success());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),report);
+    let _=std::fs::remove_file(path);
+}

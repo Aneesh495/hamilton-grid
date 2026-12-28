@@ -167,3 +167,14 @@ actual batch-event count, modeled skipped movement/ticks, and the physical raw
 probe count; these are not interchangeable. This witness does not satisfy the
 100-million independently simulated raw ticks or the 24-hour real-time soak
 gate. Wall-clock timing applies only to this invocation including verification.
+
+For an actual no-batch native trajectory from seed 71:
+```sh
+cargo run --release -p hg-cli -- canonical-raw-campaign --width 1000 --height 1000 --seed 71 --ticks 100000000 --out /tmp/canonical-raw.json
+```
+Each real DenseSim step is independently reconciled against the literal cycle
+and RNG model, including food growth and touched occupancy. Six preregistered
+checkpoints scan the entire board, round-trip, and continue from restored native
+state. A natural early victory reports fewer raw ticks rather than claiming the
+requested count. This measures game simulation plus the independent checker,
+not real-time rendering or the 24-hour no-growth acceptance gate.
