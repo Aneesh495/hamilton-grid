@@ -268,6 +268,29 @@ mod tests {
     }
 
     #[test]
+    fn soak_heartbeat_progress_must_match_its_captured_checkpoint() {
+        use hg_verify::audit_soak_directory;
+        let path=std::env::temp_dir().join(format!("hg-soak-hb-bound-{}-{}",std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        let report=run_soak(3,20261213,&path).unwrap();
+        assert!(audit_soak_directory(&path).passed);
+        let mut altered=report.clone();
+        if let JsonValue::Object(root)=&mut altered {
+            if let Some(JsonValue::Array(hbs))=root.get_mut("heartbeats") {
+                let hb=hbs[0].as_obj_mut().unwrap();
+                let old=hb["collection_ticks"].as_u64().unwrap();
+                assert!(old>1);
+                hb.insert("collection_ticks".into(),JsonValue::Number((old-1) as f64));
+                hb.insert("collection_oracle_steps".into(),JsonValue::Number((old-1) as f64));
+            }
+        }
+        write_atomic_bytes(&path.join("soak_report.json"),altered.to_pretty_string().as_bytes()).unwrap();
+        let invalid=audit_soak_directory(&path);
+        std::fs::remove_dir_all(&path).unwrap();
+        assert!(!invalid.passed,"plausible but false heartbeat progress should not pass");
+    }
+
+    #[test]
     fn actual_soak_auditor_rejects_inconsistent_report_and_checkpoint_evidence() {
         use hg_verify::audit_soak_directory;
         let path = std::env::temp_dir().join(format!("hg-soak-audit-{}-{}", std::process::id(),
