@@ -244,7 +244,7 @@ test("real controller frame loop bounds worker queue and samples only a drawn ac
     const prior={inputAck:null,requestId:0};
     Object.assign(app,{exchange:new FrameExchange(), config:config(), running:true,stepsPerFrame:250,
       viewMinX:0,viewMinY:0,viewMaxX:8,viewMaxY:8,fpsCounterFrames:0,
-      fpsWindowStart:100,measuredFps:60,latestSnap:prior,
+      fpsWindowStart:100,measuredFps:60,fpsCounterSnapshots:0,lastDrawnRequestId:undefined,measuredSnapshotFps:0,latestSnap:prior,
       postWorker:req=>posted.push(req),drawFrame:snap=>drawn.push(snap),updateLatencyHud:()=>{}});
     app.exchange.queueInput(100,1);
     now=101;
@@ -254,6 +254,7 @@ test("real controller frame loop bounds worker queue and samples only a drawn ac
     assert.equal(app.exchange.latencyMs,null);
     for(let i=0;i<100;i++){now++;app.frameLoop(now);}
     assert.equal(posted.length,2,"no queued auto steps while one snapshot is outstanding");
+    assert.equal(app.fpsCounterSnapshots,1,"100 repeated RAFs count one identified snapshot");
     app.handleWorkerMessage({type:"snapshot",requestId:999,inputAck:{seq:posted[0].inputSeq,status:"applied"}});
     assert.equal(app.latestSnap,prior);
     const id=posted[1].requestId;
@@ -262,6 +263,7 @@ test("real controller frame loop bounds worker queue and samples only a drawn ac
     app.latestSnap=actual;
     now=220;app.frameLoop(now);
     assert.equal(drawn.at(-1),actual);
+    assert.equal(app.fpsCounterSnapshots,2,"newly drawn request is counted exactly once");
     assert.equal(app.exchange.latencyMs,120);
     assert.equal(posted.length,4);
     assert.equal(posted[2].count,250,"ordinary watch stepping resumes after acknowledgement");
@@ -295,5 +297,12 @@ test("actual WebGL controller uploads immutable snapshot once across 100 draws",
     app.drawFrame(unknown,3);
     app.drawFrame(unknown,4);
     assert.equal(uploads.length,4,"unknown identity must never reuse texture contents");
+    app.updateFrameRateHud=()=>{};
+    app.resetFrameMetrics();
+    assert.equal(app.lastUploadedRequestId,undefined);
+    assert.equal(app.lastDrawnRequestId,undefined);
+    assert.equal(app.measuredSnapshotFps,0);
+    app.drawFrame(b,5);
+    assert.equal(uploads.length,5,"lifecycle reset cannot reuse previous texture");
   } finally {globalThis.window=savedWindow;}
 });
