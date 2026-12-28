@@ -150,3 +150,20 @@ The [exact finite domino tiling study](studies/domino/README.md) counts and
 ranks tilings of bounded abstract rectangles, computes exact edge support, verifies detached certificates
 with an independent cell-wise frontier oracle, and includes a dependency-free
 native Rust CLI. It is separate from the simulation and its existing gates.
+
+### Exact canonical full-fill witness
+
+```sh
+cargo run --release -p hg-cli -- canonical-full-fill --width 1000 --height 1000 --seed 71 --out /tmp/canonical-full-fill.json
+```
+
+The opt-in canonical comb profile checks every actual native batch food event
+against an independent literal cycle, turn prefix and integer RNG model. Four
+preregistered occupancy checkpoints (initial, halfway, 64 cells from full, and
+one cell from full) additionally run bounded physical DenseSim probes, compare
+the endpoints and round-trip a checkpoint. The final materialized board is
+checked cell by cell and replayed through a checkpoint. The report separates the
+actual batch-event count, modeled skipped movement/ticks, and the physical raw
+probe count; these are not interchangeable. This witness does not satisfy the
+100-million independently simulated raw ticks or the 24-hour real-time soak
+gate. Wall-clock timing applies only to this invocation including verification.
