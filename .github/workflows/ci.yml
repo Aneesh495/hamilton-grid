@@ -78,6 +78,36 @@ jobs:
           path: /tmp/hg-gate2/
           retention-days: 7
 
+      - name: Execute a real multi-heartbeat pilot and audit relocated evidence
+        run: |
+          mkdir -p /tmp/hg-soak-observation
+          ./target/release/hamilton-grid soak --duration-secs 65 --seed 20261213 --out-dir /tmp/hg-soak-observation/pilot
+          mv /tmp/hg-soak-observation/pilot /tmp/hg-soak-observation/relocated
+          ./target/release/hamilton-grid soak-audit --dir /tmp/hg-soak-observation/relocated
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          root = Path("/tmp/hg-soak-observation/relocated")
+          audit = json.loads((root / "soak_audit.json").read_text())
+          report = json.loads((root / "soak_report.json").read_text())
+          assert audit["passed"] and not audit["full_24h_satisfied"]
+          assert report["soak_evidence_version"] == 2
+          assert audit["observed_monotonic_secs"] >= 65
+          assert audit["heartbeat_count"] >= 6
+          assert audit["durable_heartbeats_verified"] == audit["heartbeat_count"]
+          assert audit["deaths_total"] == audit["resets_total"] == 0
+          assert len(list((root / "heartbeats").glob("*.hgckpt"))) == 2 * audit["heartbeat_count"]
+          assert len(list((root / "heartbeats").glob("*.json"))) == audit["heartbeat_count"]
+          print("relocated durable soak pilot:", json.dumps(audit, sort_keys=True))
+          PY
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: durable-soak-pilot-${{ github.event.pull_request.head.sha || github.sha }}
+          path: /tmp/hg-soak-observation/
+          retention-days: 7
+
       - name: Stage exact native soak runner and checksums
         shell: bash
         run: |

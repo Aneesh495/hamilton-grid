@@ -65,6 +65,7 @@ pub enum Command {
         out_dir: String,
         seed: u64,
     },
+    SoakAudit { dir:String, out:String },
     Acceptance {
         out_dir: String,
         soak_secs: u64,
@@ -240,6 +241,11 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
                 .unwrap_or_else(|| "evidence/soak_pilot".to_string()),
             seed: parse_u64(&kv, "seed", 20261213)?,
         }),
+        "soak-audit" => {
+            let dir=kv.get("dir").cloned().unwrap_or_else(||"evidence/soak_pilot".to_string());
+            let out=kv.get("out").cloned().unwrap_or_else(||format!("{dir}/soak_audit.json"));
+            Ok(Command::SoakAudit{dir,out})
+        }
         "acceptance" => Ok(Command::Acceptance {
             out_dir: kv
                 .get("out-dir")
@@ -428,6 +434,7 @@ Usage:
   hamilton-grid canonical-growth-windows [--width N] [--height N] [--seed S] [--ticks N] [--out FILE]
   hamilton-grid bench [--out PATH] [--seed S]
   hamilton-grid soak [--duration-secs N] [--seed S] [--out-dir DIR]
+  hamilton-grid soak-audit [--dir DIR] [--out FILE]
   hamilton-grid acceptance [--out-dir DIR] [--soak-secs N]
   hamilton-grid verify [--bundle DIR] [--out PATH]
   hamilton-grid neg-controls [--bundle DIR] [--out PATH]

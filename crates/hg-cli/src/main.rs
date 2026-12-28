@@ -91,6 +91,17 @@ fn main() -> ExitCode {
             out_dir,
             seed,
         } => soak::run_soak(duration_secs, seed, Path::new(&out_dir)).map(|_| ()),
+        Command::SoakAudit {dir,out} => {
+            let report=hg_verify::audit_soak_directory(Path::new(&dir));
+            write_atomic_bytes(Path::new(&out),report.to_json().to_pretty_string().as_bytes()).and_then(|_| {
+                if !report.passed { Err(format!("soak audit rejected: {}",report.reason)) }
+                else {
+                    println!("soak audit: durable_heartbeats={}, observed={:.2}s, full_24h={}",
+                        report.durable_heartbeats_verified,report.observed_monotonic_secs,report.full_24h_satisfied);
+                    Ok(())
+                }
+            })
+        }
         Command::Acceptance { out_dir, soak_secs } => {
             acceptance::run_acceptance(Path::new(&out_dir), soak_secs)
         }
