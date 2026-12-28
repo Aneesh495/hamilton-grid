@@ -55,15 +55,15 @@ pub fn run_acceptance(
         independently_reconciled_raw_ticks);
 
     // Gate 3: real-time no-growth pilot soak (honestly distinguish pilot vs 24h wall-clock)
-    let soak_rep = run_soak(soak_secs, 20261213, &out_dir.join("soak"))?;
-    let soak_24h_ok = soak_rep
-        .get("full_24h_gate_satisfied")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    let soak_pilot_ok = soak_rep
-        .get("pilot_zero_death_passed")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+    let soak_dir = out_dir.join("soak");
+    run_soak(soak_secs, 20261213, &soak_dir)?;
+    let soak_audit = hg_verify::audit_soak_directory(&soak_dir);
+    write_atomic_bytes(
+        &soak_dir.join("soak_audit.json"),
+        soak_audit.to_json().to_pretty_string().as_bytes(),
+    )?;
+    let soak_pilot_ok = soak_audit.passed;
+    let soak_24h_ok = soak_pilot_ok && soak_audit.full_24h_satisfied;
 
     // Gate 4 (bench): throughput + occupancy buckets + batched equivalence
     let bench_rep = run_bench(&out_dir.join("bench_report.json"), 20261213)?;

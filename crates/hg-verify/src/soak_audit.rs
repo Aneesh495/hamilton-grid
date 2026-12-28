@@ -35,129 +35,139 @@ impl SoakAuditResult {
     }
 }
 
-pub fn audit_soak_directory(soak_dir: &Path) -> SoakAuditResult {
-    let report_path = soak_dir.join("soak_report.json");
-    let raw = match fs::read_to_string(&report_path) {
-        Ok(r) => r,
-        Err(e) => {
-            return SoakAuditResult {
-                passed: false,
-                full_24h_satisfied: false,
-                observed_monotonic_secs: 0.0,
-                heartbeat_count: 0,
-                deaths_total: 0,
-                resets_total: 0,
-                checkpoints_valid: false,
-                reason: format!("missing soak_report.json: {}", e),
-            };
-        }
-    };
-    let val = match JsonValue::parse(&raw) {
-        Ok(v) => v,
-        Err(e) => {
-            return SoakAuditResult {
-                passed: false,
-                full_24h_satisfied: false,
-                observed_monotonic_secs: 0.0,
-                heartbeat_count: 0,
-                deaths_total: 0,
-                resets_total: 0,
-                checkpoints_valid: false,
-                reason: format!("invalid soak JSON: {}", e),
-            };
-        }
-    };
+// JSON counters are represented by IEEE doubles in the current report format;
+// refuse integers beyond the exact representable counter range.
+fn counter(v: &JsonValue, key: &str) -> Option<u64> {
+    v.get(key).and_then(|x| x.as_u64()).filter(|n| *n <= 9_007_199_254_740_991)
+}
+fn number(v: &JsonValue, key: &str) -> Option<f64> {
+    v.get(key).and_then(|x| x.as_f64()).filter(|x| x.is_finite())
+}
 
-    let obs_mono = val
-        .get("observed_monotonic_secs")
-        .and_then(|v| v.as_f64())
-        .unwrap_or(0.0);
-    let full_24h = val
-        .get("full_24h_gate_satisfied")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    let col_deaths = val
-        .get("collection_variant")
-        .and_then(|v| v.get("deaths"))
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0);
-    let av_deaths = val
-        .get("token_avoid_variant")
-        .and_then(|v| v.get("deaths"))
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0);
-    let col_resets = val
-        .get("collection_variant")
-        .and_then(|v| v.get("resets"))
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0);
-    let av_resets = val
-        .get("token_avoid_variant")
-        .and_then(|v| v.get("resets"))
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0);
-
-    let hbs = val
-        .get("heartbeats")
-        .and_then(|v| v.as_arr())
-        .cloned()
-        .unwrap_or_default();
-    let mut prev_m = -1.0f64;
-    let mut prev_u = -1.0f64;
-    for hb in &hbs {
-        let m = hb.get("monotonic_elapsed_secs").and_then(|v| v.as_f64()).unwrap_or(-1.0);
-        let u = hb.get("observer_utc_secs").and_then(|v| v.as_f64()).unwrap_or(-1.0);
-        if m < prev_m || u < prev_u {
-            return SoakAuditResult {
-                passed: false,
-                full_24h_satisfied: false,
-                observed_monotonic_secs: obs_mono,
-                heartbeat_count: hbs.len(),
-                deaths_total: col_deaths + av_deaths,
-                resets_total: col_resets + av_resets,
-                checkpoints_valid: false,
-                reason: "non-monotonic observer clock detected in soak heartbeats".to_string(),
-            };
-        }
-        prev_m = m;
-        prev_u = u;
-    }
-
-    let ckpt_col_ok = fs::read(soak_dir.join("collection_latest.hgckpt"))
-        .ok()
-        .and_then(|b| CheckpointData::decode_bytes(&b).ok())
-        .is_some();
-    let ckpt_av_ok = fs::read(soak_dir.join("token_avoid_latest.hgckpt"))
-        .ok()
-        .and_then(|b| CheckpointData::decode_bytes(&b).ok())
-        .is_some();
-    let ckpts_ok = ckpt_col_ok && ckpt_av_ok;
-
-    let deaths_total = col_deaths + av_deaths;
-    let resets_total = col_resets + av_resets;
-    let passed = deaths_total == 0 && resets_total == 0 && obs_mono > 0.0 && ckpts_ok;
-    let reason = if !passed {
-        format!(
-            "soak audit failed: deaths={}, resets={}, ckpts_ok={}",
-            deaths_total, resets_total, ckpts_ok
-        )
-    } else if full_24h {
-        "24-hour uninterrupted zero-death soak verified".to_string()
+fn check_variant(dir: &Path, variant: &JsonValue, collection: bool) -> Result<(), String> {
+    use hg_core::{are_adjacent, GameMode, GridPos, TopologyKind};
+    let (file, mode, length) = if collection {
+        ("collection_latest.hgckpt", GameMode::EndlessNoGrowth, 24usize)
     } else {
-        format!(
-            "pilot soak verified ({:.1}s, 0 deaths, 0 resets); 24h wall-clock duration remains open",
-            obs_mono
-        )
+        ("token_avoid_latest.hgckpt", GameMode::TotalTokenAvoid, 16usize)
     };
-
-    SoakAuditResult {
-        passed,
-        full_24h_satisfied: full_24h,
-        observed_monotonic_secs: obs_mono,
-        heartbeat_count: hbs.len(),
-        deaths_total,
-        resets_total,
-        checkpoints_valid: ckpts_ok,
-        reason,
+    let cp = CheckpointData::decode_bytes(&fs::read(dir.join(file)).map_err(|e|e.to_string())?)?;
+    let ticks = counter(variant,"ticks").ok_or("missing exact variant ticks")?;
+    if variant.get("board").and_then(|v|v.as_str()) != Some("64x64")
+        || counter(variant,"fixed_length") != Some(length as u64)
+        || counter(variant,"deaths") != Some(0) || counter(variant,"resets") != Some(0)
+        || ticks == 0 || cp.tick != ticks || cp.raw_ticks != ticks || cp.batched_ticks != 0
+        || cp.config.width != 64 || cp.config.height != 64 || cp.config.mode != mode
+        || cp.config.topology != TopologyKind::BoundedWall || cp.config.growth_per_food != 0
+        || cp.config.initial_length as usize != length || cp.body_tail_to_head.len() != length
+        || cp.pending_growth != 0 || cp.resets != 0 || cp.terminal.is_some()
+    {
+        return Err(format!("{file}: reported ticks, mode, length or terminal state disagree"));
     }
+    if collection {
+        if counter(variant,"foods_eaten") != Some(cp.foods_eaten)
+            || counter(variant,"pickups_eaten") != Some(cp.pickups_eaten) {
+            return Err("collection checkpoint counters disagree".into());
+        }
+    } else if counter(variant,"hazard_tokens") != Some(cp.hazards.len() as u64)
+        || cp.hazards.is_empty() || cp.food.is_some() || cp.foods_eaten != 0 {
+        return Err("avoidance checkpoint hazard or food evidence disagrees".into());
+    }
+    // Validate spatial coordinates before operating on dense arrays.
+    let valid = |p: &hg_core::WorldPos| p.x >= 0 && p.x < 64 && p.y >= 0 && p.y < 64;
+    let mut seen = std::collections::HashSet::new();
+    for p in cp.body_tail_to_head.iter().chain(cp.obstacles.iter())
+        .chain(cp.pickups.iter()).chain(cp.hazards.iter()).chain(cp.food.iter()) {
+        if !valid(p) || !seen.insert((p.x,p.y)) { return Err("invalid or overlapping checkpoint cells".into()); }
+    }
+    let index = |p: &hg_core::WorldPos| GridPos::new(p.x as u32,p.y as u32).to_index(64);
+    if cp.body_tail_to_head.windows(2).any(|pair| !are_adjacent(index(&pair[0]),index(&pair[1]),64,64,false)) {
+        return Err("checkpoint body adjacency check failed".into());
+    }
+    let restored = cp.restore_dense(false)?;
+    if restored.fast_digest() != cp.digest_u64 || restored.body.len() != length {
+        return Err("restored checkpoint digest or length disagrees".into());
+    }
+    restored.occ.free_pool.verify_bijection()?;
+    Ok(())
+}
+
+pub fn audit_soak_directory(soak_dir: &Path) -> SoakAuditResult {
+    let mut result = SoakAuditResult {
+        passed: false, full_24h_satisfied: false, observed_monotonic_secs: 0.0,
+        heartbeat_count: 0, deaths_total: 0, resets_total: 0,
+        checkpoints_valid: false, reason: String::new(),
+    };
+    let check = (|| -> Result<(), String> {
+        let raw = fs::read_to_string(soak_dir.join("soak_report.json")).map_err(|e|e.to_string())?;
+        let val = JsonValue::parse(&raw).map_err(|e|e.to_string())?;
+        let requested = counter(&val,"requested_duration_secs").ok_or("missing requested duration")?;
+        let elapsed = number(&val,"observed_monotonic_secs").ok_or("missing monotonic duration")?;
+        result.observed_monotonic_secs = elapsed;
+        let start = number(&val,"observer_start_utc_secs").ok_or("missing start observer clock")?;
+        let end = number(&val,"observer_end_utc_secs").ok_or("missing end observer clock")?;
+        let wall_elapsed = end-start;
+        if requested == 0 || elapsed < requested as f64 || wall_elapsed <= 0.0
+            || (wall_elapsed-elapsed).abs() > 2.0 {
+            return Err("incomplete duration or observer clock disagreement".into());
+        }
+        let collection = val.get("collection_variant").ok_or("missing collection evidence")?;
+        let avoidance = val.get("token_avoid_variant").ok_or("missing avoidance evidence")?;
+        result.deaths_total = counter(collection,"deaths").ok_or("missing collection deaths")?
+            .checked_add(counter(avoidance,"deaths").ok_or("missing avoidance deaths")?)
+            .ok_or("death counter overflow")?;
+        result.resets_total = counter(collection,"resets").ok_or("missing collection resets")?
+            .checked_add(counter(avoidance,"resets").ok_or("missing avoidance resets")?)
+            .ok_or("reset counter overflow")?;
+        if result.deaths_total != 0 || result.resets_total != 0
+            || val.get("pilot_zero_death_passed").and_then(|v|v.as_bool()) != Some(true) {
+            return Err("soak not uninterrupted and zero-death".into());
+        }
+        check_variant(soak_dir,collection,true)?;
+        check_variant(soak_dir,avoidance,false)?;
+        result.checkpoints_valid = true;
+        let col_ticks = counter(collection,"ticks").ok_or("missing collection ticks")?;
+        let av_ticks = counter(avoidance,"ticks").ok_or("missing avoidance ticks")?;
+        let col_foods = counter(collection,"foods_eaten").ok_or("missing collection foods")?;
+        let col_pickups = counter(collection,"pickups_eaten").ok_or("missing collection pickups")?;
+        let heartbeats = val.get("heartbeats").and_then(|v|v.as_arr()).ok_or("missing heartbeat array")?;
+        result.heartbeat_count = heartbeats.len();
+        let (mut prev_m,mut prev_u) = (0.0,start);
+        let (mut prev_col,mut prev_av,mut prev_food,mut prev_pickup) = (0,0,0,0);
+        let mut max_gap: f64 = 0.0;
+        for hb in heartbeats {
+            let m = number(hb,"monotonic_elapsed_secs").ok_or("missing heartbeat monotonic clock")?;
+            let u = number(hb,"observer_utc_secs").ok_or("missing heartbeat UTC clock")?;
+            let c = counter(hb,"collection_ticks").ok_or("missing heartbeat collection progress")?;
+            let a = counter(hb,"avoid_ticks").ok_or("missing heartbeat avoidance progress")?;
+            let food = counter(hb,"collection_foods").ok_or("missing heartbeat food counter")?;
+            let pickups = counter(hb,"collection_pickups").ok_or("missing heartbeat pickup counter")?;
+            if m <= prev_m || u <= prev_u || m > elapsed || u > end || (u-start-m).abs() > 2.0
+                || c <= prev_col || a <= prev_av || c > col_ticks || a > av_ticks
+                || food < prev_food || pickups < prev_pickup || food > col_foods || pickups > col_pickups
+                || counter(hb,"collection_deaths") != Some(0) || counter(hb,"avoid_deaths") != Some(0) {
+                return Err("heartbeat clock, progress or event counters inconsistent with final state".into());
+            }
+            max_gap = max_gap.max(m-prev_m);
+            (prev_m,prev_u,prev_col,prev_av,prev_food,prev_pickup) = (m,u,c,a,food,pickups);
+        }
+        max_gap = max_gap.max(elapsed-prev_m);
+        // Full-duration reports require continuing observation, not merely two
+        // endpoint clocks. The producer emits 60s heartbeats for long soaks.
+        let full = requested >= 86_400 && elapsed >= requested as f64
+            && heartbeats.len() >= (requested / 60).saturating_sub(1) as usize
+            && max_gap <= 65.0 && (col_foods > 0 || col_pickups > 0);
+        if val.get("full_24h_gate_satisfied").and_then(|v|v.as_bool()) != Some(full) {
+            return Err("full soak flag disagrees with independently reconciled duration and heartbeats".into());
+        }
+        result.full_24h_satisfied = full;
+        result.passed = true;
+        Ok(())
+    })();
+    result.reason = match check {
+        Err(reason) => reason,
+        Ok(()) if result.full_24h_satisfied => "24-hour report internally reconciled against clocks, heartbeat progress and restored game endpoints".into(),
+        Ok(()) => format!("pilot soak reconciled ({:.1}s, zero deaths/resets); 24h wall-clock gate remains open",result.observed_monotonic_secs),
+    };
+    result
 }
