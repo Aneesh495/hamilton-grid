@@ -1,7 +1,7 @@
 //! Independent Gate 3 observer-clock, heartbeat continuity, zero-death/reset,
 //! and binary checkpoint auditor for `soak_report.json` outputs.
 
-use hg_replay::{json_obj, CheckpointData, JsonValue};
+use hg_replay::{json_obj, sha256_hex, CheckpointData, JsonValue};
 use std::fs;
 use std::path::Path;
 
@@ -11,6 +11,7 @@ pub struct SoakAuditResult {
     pub full_24h_satisfied: bool,
     pub observed_monotonic_secs: f64,
     pub heartbeat_count: usize,
+    pub durable_heartbeats_verified: usize,
     pub deaths_total: u64,
     pub resets_total: u64,
     pub checkpoints_valid: bool,
@@ -27,6 +28,7 @@ impl SoakAuditResult {
                 JsonValue::Number(self.observed_monotonic_secs),
             ),
             ("heartbeat_count", JsonValue::Number(self.heartbeat_count as f64)),
+            ("durable_heartbeats_verified",JsonValue::Number(self.durable_heartbeats_verified as f64)),
             ("deaths_total", JsonValue::Number(self.deaths_total as f64)),
             ("resets_total", JsonValue::Number(self.resets_total as f64)),
             ("checkpoints_valid", JsonValue::Bool(self.checkpoints_valid)),
@@ -45,13 +47,16 @@ fn number(v: &JsonValue, key: &str) -> Option<f64> {
 }
 
 fn check_variant(dir: &Path, variant: &JsonValue, collection: bool) -> Result<(), String> {
+    let file=if collection {"collection_latest.hgckpt"}else{"token_avoid_latest.hgckpt"};
+    let bytes=fs::read(dir.join(file)).map_err(|e|e.to_string())?;
+    check_variant_bytes(&bytes,file,variant,collection)
+}
+
+fn check_variant_bytes(bytes:&[u8],file:&str,variant:&JsonValue,collection:bool)->Result<(),String>{
     use hg_core::{are_adjacent, GameMode, GridPos, TopologyKind};
-    let (file, mode, length) = if collection {
-        ("collection_latest.hgckpt", GameMode::EndlessNoGrowth, 24usize)
-    } else {
-        ("token_avoid_latest.hgckpt", GameMode::TotalTokenAvoid, 16usize)
-    };
-    let cp = CheckpointData::decode_bytes(&fs::read(dir.join(file)).map_err(|e|e.to_string())?)?;
+    let (mode,length)=if collection {(GameMode::EndlessNoGrowth,24usize)}
+        else {(GameMode::TotalTokenAvoid,16usize)};
+    let cp=CheckpointData::decode_bytes(bytes)?;
     let ticks = counter(variant,"ticks").ok_or("missing exact variant ticks")?;
     if variant.get("board").and_then(|v|v.as_str()) != Some("64x64")
         || counter(variant,"fixed_length") != Some(length as u64)
@@ -114,16 +119,93 @@ fn check_variant(dir: &Path, variant: &JsonValue, collection: bool) -> Result<()
     Ok(())
 }
 
+fn load_json(path:&Path)->Result<JsonValue,String>{
+    JsonValue::parse(&fs::read_to_string(path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())
+}
+
+fn verified_bytes(path:&Path,claim:&JsonValue,key:&str)->Result<Vec<u8>,String>{
+    let bytes=fs::read(path).map_err(|e|e.to_string())?;
+    let sha=sha256_hex(&bytes);
+    if claim.get(key).and_then(JsonValue::as_str)!=Some(sha.as_str()) {
+        return Err(format!("checkpoint digest disagreement: {}",path.display()));
+    }
+    Ok(bytes)
+}
+
+fn check_heartbeat_evidence(dir:&Path,hb:&JsonValue,index:usize,avoidance:&JsonValue)->Result<(),String>{
+    let number=index+1;
+    if counter(hb,"sequence")!=Some(number as u64) {
+        return Err("durable heartbeat sequence mismatch".into());
+    }
+    let hb_dir=dir.join("heartbeats");
+    let recorded=load_json(&hb_dir.join(format!("{number:04}.json")))?;
+    if &recorded!=hb { return Err("durable heartbeat record differs from report".into()); }
+    let col=verified_bytes(&hb_dir.join(format!("{number:04}-collection.hgckpt")),hb,"collection_checkpoint_sha256")?;
+    let av=verified_bytes(&hb_dir.join(format!("{number:04}-avoidance.hgckpt")),hb,"avoid_checkpoint_sha256")?;
+    let value=|key:&str|hb.get(key).cloned().unwrap_or(JsonValue::Null);
+    let common=|length:f64,ticks:&str,oracle:&str,deaths:&str,resets:&str|vec![
+        ("board",JsonValue::String("64x64".into())),("fixed_length",JsonValue::Number(length)),
+        ("ticks",value(ticks)),("oracle_steps",value(oracle)),("deaths",value(deaths)),("resets",value(resets)),
+    ];
+    let mut collection=common(24.0,"collection_ticks","collection_oracle_steps","collection_deaths","collection_resets");
+    collection.push(("foods_eaten",value("collection_foods")));
+    collection.push(("pickups_eaten",value("collection_pickups")));
+    check_variant_bytes(&col,"collection heartbeat",&json_obj(collection),true)?;
+    let mut avoid=common(16.0,"avoid_ticks","avoid_oracle_steps","avoid_deaths","avoid_resets");
+    avoid.push(("hazard_tokens",avoidance.get("hazard_tokens").cloned().unwrap_or(JsonValue::Null)));
+    avoid.push(("safe_perimeter_cells",JsonValue::Number(252.0)));
+    check_variant_bytes(&av,"avoidance heartbeat",&json_obj(avoid),false)?;
+    Ok(())
+}
+
+fn check_completed_progress(dir:&Path,report:&JsonValue,heartbeat_count:usize)->Result<(),String>{
+    let marker=load_json(&dir.join("soak_progress.json"))?;
+    if marker.get("format").and_then(JsonValue::as_str)!=Some("hamilton-grid-soak-progress-v2")
+        || marker.get("status").and_then(JsonValue::as_str)!=Some("complete")
+        || counter(&marker,"heartbeat_count")!=Some(heartbeat_count as u64) {
+        return Err("durable observation marker not complete or heartbeat count differs".into());
+    }
+    for (key,other) in [
+        ("seed_decimal","seed_decimal"),("requested_duration_secs","requested_duration_secs"),
+        ("observer_start_utc_secs","observer_start_utc_secs"),
+        ("last_monotonic_secs","observed_monotonic_secs"),("last_observer_utc_secs","observer_end_utc_secs"),
+        ("collection_checkpoint_sha256","collection_checkpoint_sha256"),("avoid_checkpoint_sha256","avoid_checkpoint_sha256"),
+    ] {
+        if marker.get(key).is_none() || marker.get(key)!=report.get(other) {
+            return Err(format!("durable observation marker differs: {key}"));
+        }
+    }
+    for (key,variant,file,digest) in [
+        ("collection_ticks","collection_variant","collection_latest.hgckpt","collection_checkpoint_sha256"),
+        ("avoid_ticks","token_avoid_variant","token_avoid_latest.hgckpt","avoid_checkpoint_sha256"),
+    ] {
+        if marker.get(key)!=report.get(variant).and_then(|v|v.get("ticks")) {
+            return Err("durable observation marker tick mismatch".into());
+        }
+        verified_bytes(&dir.join(file),report,digest)?;
+    }
+    Ok(())
+}
+
 pub fn audit_soak_directory(soak_dir: &Path) -> SoakAuditResult {
     let mut result = SoakAuditResult {
         passed: false, full_24h_satisfied: false, observed_monotonic_secs: 0.0,
-        heartbeat_count: 0, deaths_total: 0, resets_total: 0,
+        heartbeat_count: 0, durable_heartbeats_verified:0, deaths_total: 0, resets_total: 0,
         checkpoints_valid: false, reason: String::new(),
     };
     let check = (|| -> Result<(), String> {
         let raw = fs::read_to_string(soak_dir.join("soak_report.json")).map_err(|e|e.to_string())?;
         let val = JsonValue::parse(&raw).map_err(|e|e.to_string())?;
         let requested = counter(&val,"requested_duration_secs").ok_or("missing requested duration")?;
+        let evidence_version=match val.get("soak_evidence_version") {
+            None=>1,
+            Some(version) if version.as_u64()==Some(2)=>2,
+            _=>return Err("unsupported soak evidence version".into()),
+        };
+        if evidence_version!=2 && (requested>=86_400 || soak_dir.join("soak_progress.json").exists()
+            || soak_dir.join("heartbeats").exists()) {
+            return Err("full or durable soak requires versioned per-heartbeat checkpoint evidence".into());
+        }
         let elapsed = number(&val,"observed_monotonic_secs").ok_or("missing monotonic duration")?;
         result.observed_monotonic_secs = elapsed;
         let start = number(&val,"observer_start_utc_secs").ok_or("missing start observer clock")?;
@@ -157,7 +239,8 @@ pub fn audit_soak_directory(soak_dir: &Path) -> SoakAuditResult {
         let (mut prev_m,mut prev_u) = (0.0,start);
         let (mut prev_col,mut prev_av,mut prev_food,mut prev_pickup) = (0,0,0,0);
         let mut max_gap: f64 = 0.0;
-        for hb in heartbeats {
+        if evidence_version==2 { check_completed_progress(soak_dir,&val,heartbeats.len())?; }
+        for (index,hb) in heartbeats.iter().enumerate() {
             let m = number(hb,"monotonic_elapsed_secs").ok_or("missing heartbeat monotonic clock")?;
             let u = number(hb,"observer_utc_secs").ok_or("missing heartbeat UTC clock")?;
             let c = counter(hb,"collection_ticks").ok_or("missing heartbeat collection progress")?;
@@ -172,13 +255,17 @@ pub fn audit_soak_directory(soak_dir: &Path) -> SoakAuditResult {
                 || counter(hb,"collection_deaths") != Some(0) || counter(hb,"avoid_deaths") != Some(0) {
                 return Err("heartbeat clock, progress or event counters inconsistent with final state".into());
             }
+            if evidence_version==2 {
+                check_heartbeat_evidence(soak_dir,hb,index,avoidance)?;
+                result.durable_heartbeats_verified+=1;
+            }
             max_gap = max_gap.max(m-prev_m);
             (prev_m,prev_u,prev_col,prev_av,prev_food,prev_pickup) = (m,u,c,a,food,pickups);
         }
         max_gap = max_gap.max(elapsed-prev_m);
         // Full-duration reports require continuing observation, not merely two
         // endpoint clocks. The producer emits 60s heartbeats for long soaks.
-        let full = requested >= 86_400 && elapsed >= requested as f64
+        let full = evidence_version==2 && requested >= 86_400 && elapsed >= requested as f64
             && heartbeats.len() >= (requested / 60).saturating_sub(1) as usize
             && max_gap <= 65.0 && (col_foods > 0 || col_pickups > 0);
         if val.get("full_24h_gate_satisfied").and_then(|v|v.as_bool()) != Some(full) {
@@ -190,7 +277,7 @@ pub fn audit_soak_directory(soak_dir: &Path) -> SoakAuditResult {
     })();
     result.reason = match check {
         Err(reason) => reason,
-        Ok(()) if result.full_24h_satisfied => "24-hour report internally reconciled against clocks, heartbeat progress and restored game endpoints".into(),
+        Ok(()) if result.full_24h_satisfied => "24-hour report internally reconciled against clocks, durable heartbeat checkpoint pairs and restored game endpoints".into(),
         Ok(()) => format!("pilot soak reconciled ({:.1}s, zero deaths/resets); 24h wall-clock gate remains open",result.observed_monotonic_secs),
     };
     result

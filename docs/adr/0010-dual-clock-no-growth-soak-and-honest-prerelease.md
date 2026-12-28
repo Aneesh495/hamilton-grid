@@ -11,3 +11,20 @@ Gate 3 specifies a 24-hour (`86400s`) uninterrupted real-time soak test in zero-
 
 ## Consequences
 - Zero fabricated long-run claims; the release accurately reflects what ran and what remains for a 24-hour runner host.
+
+## Durable observer evidence (v2)
+
+Each heartbeat now commits two immutable, numbered binary checkpoints and a
+numbered JSON record containing the exact SHA-256 of both checkpoints. A small
+atomic `soak_progress.json` marker remains readable even after interruption.
+It is marked complete only after both final endpoints and the final report
+exist. Start a new observation in a fresh directory; an interrupted run is
+not a resumable 24-hour clock.
+
+The detached auditor checks every numbered record against the final report,
+then decodes both checkpoint bytes and reconciles mode, counters, topology,
+body occupancy and the certified avoidance perimeter. It refuses a claimed
+full soak without durable v2 evidence. A legacy short pilot can still be
+audited without implying this stronger evidence standard. The checks prove
+internal consistency of recorded evidence, not independent attestation of
+the host clock or an actual 24-hour run by themselves.
