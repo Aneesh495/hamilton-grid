@@ -46,6 +46,9 @@ export interface WorkerSnapshotPayload {
   heat: Uint8Array;
   cycleSample: Array<[number, number]>;
   heatProfile?: { mode: "sparse" | "dense"; scannedCells: number; encodeMs: number };
+  // Epoch-referenced monotonic time immediately before posting the transferable planes.
+  // A receiver's difference includes scheduling/dispatch, not pure transfer time.
+  postedEpochMs?: number;
   // Worker-side construction timings exclude message transfer and drawing.
   phaseProfile: {
     staticCacheHit: boolean; staticCycleCellsVerified: number;
@@ -193,6 +196,13 @@ const ctx = self as unknown as {
   postMessage(message: unknown, transfer?: Transferable[]): void;
 };
 
+function postSnapshot(snap: WorkerSnapshotPayload): void {
+  if (Number.isFinite(performance.timeOrigin)) {
+    snap.postedEpochMs = performance.timeOrigin + performance.now();
+  }
+  ctx.postMessage(snap, [snap.kinds.buffer, snap.heat.buffer]);
+}
+
 ctx.onmessage = (ev: MessageEvent<WorkerRequest>) => {
   const msg = ev.data;
   switch (msg.type) {
@@ -206,7 +216,7 @@ ctx.onmessage = (ev: MessageEvent<WorkerRequest>) => {
       });
       resetTps();
       const snap = buildSnapshot(0, 0, Math.min(80, msg.config.width || 80), Math.min(60, msg.config.height || 60), msg.config.width > 0 && msg.config.width <= 1000, msg.requestId);
-      ctx.postMessage(snap, [snap.kinds.buffer, snap.heat.buffer]);
+      postSnapshot(snap);
       break;
     }
 
@@ -254,7 +264,7 @@ ctx.onmessage = (ev: MessageEvent<WorkerRequest>) => {
 
     case "snapshot_request": {
       const snap = buildSnapshot(msg.x0, msg.y0, msg.vw, msg.vh, msg.fullGrid, msg.requestId);
-      ctx.postMessage(snap, [snap.kinds.buffer, snap.heat.buffer]);
+      postSnapshot(snap);
       break;
     }
 
@@ -277,7 +287,7 @@ ctx.onmessage = (ev: MessageEvent<WorkerRequest>) => {
       resetTps();
       ctx.postMessage({ type: "ckpt_restored", requestId: msg.requestId, config: engine.config, tick: engine.tick });
       const snap = buildSnapshot(0, 0, Math.min(80, engine.config.width), Math.min(60, engine.config.height), true, msg.requestId);
-      ctx.postMessage(snap, [snap.kinds.buffer, snap.heat.buffer]);
+      postSnapshot(snap);
       break;
     }
 

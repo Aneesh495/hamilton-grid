@@ -91,13 +91,14 @@ try {
   // Observe actual WebGL calls without production instrumentation or synthetic
   // draw timing. Count only calls on the real grid canvas and 1M-byte planes.
   await send("Page.addScriptToEvaluateOnNewDocument",{source:`(() => {
-    const stats=globalThis.hgFrameProbe={draws:0,planeUploads:0,bytes:0,renderer:null,contexts:[],shaderErrors:[],uniformLookups:0,
+    const stats=globalThis.hgFrameProbe={draws:0,planeUploads:0,bytes:0,renderer:null,contexts:[],shaderErrors:[],uniformLookups:0,arrivalSamples:0,arrivalMs:0,arrivalMinMs:null,arrivalBytes:0,uploadCallMs:0,drawCallMs:0,
       heatProfiles:0,heatScanCells:0,heatEncodeMs:0,sparseHeatProfiles:0,avoidanceRows:[],phaseSamples:0,certCacheHits:0,staticCellsVerified:0,staticCertMs:0,certificateMs:0,telemetryMs:0,payloadMs:0,buildMs:0};
     const RealWorker=globalThis.Worker;
     globalThis.Worker=class extends RealWorker{
       constructor(...args){
         super(...args);
         this.addEventListener("message",ev=>{
+          const received=performance.timeOrigin+performance.now();
           const row=ev.data,p=row?.heatProfile;
           if(row?.type==="snapshot"&&row.cert?.width===32&&row.cert?.height===32&&row.cert?.avoidance&&
               row.viewX0<=0&&row.viewY0<=0&&row.viewX0+row.gridW>=32&&row.viewY0+row.gridH>=32){
@@ -115,6 +116,11 @@ try {
           }
           if(row?.type==="snapshot" && row.gridW===1000 && row.gridH===1000 && p){
             stats.heatProfiles++;stats.heatScanCells+=p.scannedCells;stats.heatEncodeMs+=p.encodeMs;
+            if(Number.isFinite(row.postedEpochMs)){
+              const elapsed=received-row.postedEpochMs;
+              stats.arrivalSamples++;stats.arrivalMs+=elapsed;stats.arrivalBytes+=row.kinds.byteLength+row.heat.byteLength;
+              stats.arrivalMinMs=stats.arrivalMinMs===null?elapsed:Math.min(stats.arrivalMinMs,elapsed);
+            }
             if(p.mode==="sparse")stats.sparseHeatProfiles++;\n            const phase=row.phaseProfile;\n            if(phase){stats.phaseSamples++;stats.certCacheHits+=phase.staticCacheHit?1:0;stats.staticCellsVerified+=phase.staticCycleCellsVerified;stats.staticCertMs+=phase.staticCertificateMs;stats.certificateMs+=phase.certificateMs;stats.telemetryMs+=phase.telemetryMs;stats.payloadMs+=phase.payloadMs;stats.buildMs+=phase.buildMs;}
           }
         });
@@ -138,10 +144,12 @@ try {
     for(const name of ["texImage2D","texSubImage2D"]){
       const original=proto[name];
       proto[name]=function(...args){
+        const started=performance.now();
         const result=original.apply(this,args);
+        const elapsed=performance.now()-started;
         const plane=args.at(-1);
         if(this.canvas?.id==="grid-canvas" && ArrayBuffer.isView(plane) && plane.byteLength===1000000){
-          stats.planeUploads++;stats.bytes+=plane.byteLength;
+          stats.planeUploads++;stats.bytes+=plane.byteLength;stats.uploadCallMs+=elapsed;
           if(!stats.renderer){
             const dbg=this.getExtension("WEBGL_debug_renderer_info");
             stats.renderer=dbg?this.getParameter(dbg.UNMASKED_RENDERER_WEBGL):this.getParameter(this.RENDERER);
@@ -157,8 +165,9 @@ try {
     };
     const original=proto.drawArrays;
     proto.drawArrays=function(...args){
+      const started=performance.now();
       const result=original.apply(this,args);
-      if(this.canvas?.id==="grid-canvas")stats.draws++;
+      if(this.canvas?.id==="grid-canvas"){stats.draws++;stats.drawCallMs+=performance.now()-started;}
       return result;
     };
   })()`});
@@ -211,6 +220,17 @@ try {
     watchProfile[key]=(watchEnd[key]-watchStart[key])/phaseSamples;
   }
   watchProfile.staticCellsVerified=watchEnd.staticCellsVerified-watchStart.staticCellsVerified;
+  const arrivals=watchEnd.arrivalSamples-watchStart.arrivalSamples;
+  assert.equal(arrivals,phaseSamples,"every observed worker plane pair carries the actual pre-post clock");
+  assert.equal(watchEnd.arrivalBytes-watchStart.arrivalBytes,arrivals*2000000,"both actual one-million-byte planes transferred");
+  assert.ok(Number.isFinite(watchEnd.arrivalMinMs)&&watchEnd.arrivalMinMs>=-1,"cross-context timestamp must agree within clock precision");
+  watchProfile.workerPostToReceiveMs=(watchEnd.arrivalMs-watchStart.arrivalMs)/arrivals;
+  watchProfile.workerTransferPlaneBytes=watchEnd.arrivalBytes-watchStart.arrivalBytes;
+  watchProfile.textureUploadCpuCallMs=(watchEnd.uploadCallMs-watchStart.uploadCallMs)/planes;
+  watchProfile.drawArraysCpuCallMs=(watchEnd.drawCallMs-watchStart.drawCallMs)/draws;
+  assert.ok(Number.isFinite(watchProfile.workerPostToReceiveMs)&&watchProfile.workerPostToReceiveMs>=-1);
+  for(const key of ["textureUploadCpuCallMs","drawArraysCpuCallMs"])assert.ok(Number.isFinite(watchProfile[key])&&watchProfile[key]>=0);
+  watchProfile.timingBoundary="post-to-receive includes dispatch/queue; WebGL API CPU calls exclude GPU completion";
   console.log(JSON.stringify({format:"hamilton-grid-million-cell-webgl-profile-v1",...watchProfile}));
   await evaluate("(()=>{const e=document.getElementById('sel-preset');e.value='playable_32x32';e.dispatchEvent(new Event('change',{bubbles:true}));})()");
   await until(async()=>{const s=await state();return s.tick==="0"&&s.length?.includes("1,024")&&s.status==="PAUSED";},"paused manual preset not rendered");
