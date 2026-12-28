@@ -206,16 +206,17 @@ fn unix_epoch_secs_f64() -> f64 {
 }
 
 
-// Extract the current qualification predicate without changing its behavior,
-// so the original gap can be exercised without waiting 24 hours.
+// The full gate requires a genuine completed 24-hour-or-longer observation,
+// and the same uninterrupted, positive-tick conditions as the pilot.
 fn full_24h_gate(
-    _requested: u64,
+    requested: u64,
     elapsed: f64,
     collection_deaths: u64,
     avoid_deaths: u64,
-    _pilot_passed: bool,
+    pilot_passed: bool,
 ) -> bool {
-    elapsed >= 86_400.0 && collection_deaths == 0 && avoid_deaths == 0
+    requested >= 86_400 && elapsed.is_finite() && elapsed >= requested as f64
+        && collection_deaths == 0 && avoid_deaths == 0 && pilot_passed
 }
 
 #[cfg(test)]
@@ -229,6 +230,19 @@ mod tests {
             "a reset or zero-progress variant is not an uninterrupted full soak");
         assert!(!full_24h_gate(86_400, 86_400.0, 1, 0, true));
         assert!(!full_24h_gate(86_400, 86_400.0, 0, 1, true));
+    }
+
+
+    #[test]
+    fn actual_short_soak_writes_checkpoints_without_claiming_full_gate() {
+        let path = std::env::temp_dir().join(format!("hg-soak-gate-{}-{}", std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        let report = run_soak(1, 20261213, &path).unwrap();
+        assert_eq!(report.get("full_24h_gate_satisfied").and_then(|v| v.as_bool()), Some(false));
+        assert_eq!(report.get("pilot_zero_death_passed").and_then(|v| v.as_bool()), Some(true));
+        assert!(path.join("collection_latest.hgckpt").is_file());
+        assert!(path.join("token_avoid_latest.hgckpt").is_file());
+        std::fs::remove_dir_all(&path).unwrap();
     }
 
     #[test]
