@@ -21,10 +21,16 @@ export class CertificateInspector {
   updateCertificate(cert: CycleCertificateInfo, tel: SimTelemetry, arcs: ShortcutArc[]): void {
     const certEl = this.root.querySelector("#inspector-cert-body");
     if (certEl) {
-      const badge = cert.valid
+      const badge = cert.avoidance
+        ? cert.avoidance.valid
+          ? `<span class="badge ok">CERTIFIED PERIMETER</span>`
+          : `<span class="badge warn">HEURISTIC AVOIDANCE ONLY</span>`
+        : cert.valid
         ? `<span class="badge ok">CERTIFIED CYCLE</span>`
         : `<span class="badge warn">${escapeHtml(cert.solvability)}</span>`;
-      const monoBadge = tel.monotoneInvariantOk
+      const monoBadge = cert.avoidance
+        ? `<span class="badge warn">FIXED-LENGTH ROUTE; NOT A FULL-BOARD WIN OR SOAK</span>`
+        : tel.monotoneInvariantOk
         ? `<span class="badge ok">MONOTONE INVARIANT OK</span>`
         : `<span class="badge err">INVARIANT VIOLATION</span>`;
 
@@ -32,8 +38,11 @@ export class CertificateInspector {
         <div class="cert-badges">${badge} ${monoBadge}</div>
         <table class="kv-table">
           <tr><td>Grid</td><td>${cert.width} x ${cert.height} (${cert.totalCells.toLocaleString()} cells)</td></tr>
-          <tr><td>Pattern</td><td><code>${escapeHtml(cert.pattern)}</code> (wrap=${cert.wrap})</td></tr>
-          <tr><td>Bijection</td><td>${cert.isBijective}</td></tr>
+          ${cert.avoidance
+            ? `<tr><td>Active avoidance route</td><td>${cert.avoidance.valid ? `${cert.avoidance.routeCells} perimeter cells, ${cert.avoidance.bodyLength} body, ${cert.avoidance.freeHeadroom} free` : "No verified closed route"}</td></tr>`
+            : ""}
+          <tr><td>Hamiltonian geometry pattern</td><td><code>${escapeHtml(cert.pattern)}</code> (wrap=${cert.wrap})</td></tr>
+          <tr><td>Full-board geometry bijection</td><td>${cert.isBijective}</td></tr>
           <tr><td>4-Adjacency</td><td>${cert.isAdjacent} (closure=${cert.closureAdjacent})</td></tr>
           <tr><td>Cycle Digest</td><td><code>${escapeHtml(cert.digestHex)}</code></td></tr>
           <tr><td>Gap to Tail</td><td>${tel.gapToTail.toLocaleString()} (headroom >= ${tel.headroom})</td></tr>

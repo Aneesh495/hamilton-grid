@@ -178,6 +178,12 @@ export interface CycleCertificateInfo {
   valid: boolean;
   solvability: string;
   errors: string[];
+  avoidance?: {
+    valid: boolean;
+    routeCells: number;
+    bodyLength: number;
+    freeHeadroom: number;
+  };
 }
 
 export interface SimTelemetry {

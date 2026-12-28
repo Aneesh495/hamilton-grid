@@ -733,8 +733,7 @@ export class HamiltonApp {
         wVal % 2 === 1 &&
         hVal % 2 === 1 &&
         (selectedPolicy === "certified_shortcut" ||
-          selectedPolicy === "pure_cycle" ||
-          selectedPolicy === "token_avoid_certified")
+          selectedPolicy === "pure_cycle")
       ) {
         this.showBanner(
           `Rejected: bounded ${wVal}x${hVal} odd-by-odd grid has bipartite parity imbalance (${Math.ceil((wVal * hVal) / 2)}E vs ${Math.floor((wVal * hVal) / 2)}O) and admits no Hamiltonian cycle. Use Torus Wrap, Blocked Graph (A*), or even dimensions.`,

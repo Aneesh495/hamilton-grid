@@ -73,6 +73,16 @@ function refreshTps(): void {
 }
 
 function sampleCycleViewport(x0: number, y0: number, vw: number, vh: number): Array<[number, number]> {
+  if (engine.config.mode === "total_token_avoid" && engine.config.policy === "token_avoid_certified") {
+    const ring = engine.activeAvoidanceRoute();
+    if (!ring || vw > 45 || vh > 45) return [];
+    const width = engine.config.width;
+    return ring.flatMap((cell, index): Array<[number, number]> => {
+      const x = cell % width, y = Math.floor(cell / width);
+      return x >= x0 && y >= y0 && x <= x0 + vw && y <= y0 + vh
+        ? [[cell, ring[(index + 1) % ring.length]]] : [];
+    });
+  }
   const cyc = engine.cycle;
   if (!cyc) return [];
   // When zoomed in to <= 45x45 cells, emit local Hamiltonian cycle path around viewport
