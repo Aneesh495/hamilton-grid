@@ -43,11 +43,16 @@ full-fill: build
 bench: build
 	@$(BIN) bench --out evidence/bench_report.json
 
+SOAK_DIR ?= evidence/soak_pilot
+SOAK_24H_DIR ?= evidence/soak_24h
+
 soak: build
-	@$(BIN) soak --duration-secs 120 --out-dir evidence/soak_pilot
+	@$(BIN) soak --duration-secs 120 --out-dir "$(SOAK_DIR)"
+	@$(BIN) soak-audit --dir "$(SOAK_DIR)"
 
 soak-24h: build
-	@$(BIN) soak --duration-secs 86400 --out-dir evidence/soak_24h
+	@$(BIN) soak --duration-secs 86400 --out-dir "$(SOAK_24H_DIR)"
+	@$(BIN) soak-audit --dir "$(SOAK_24H_DIR)"
 
 neg-controls: build
 	@$(BIN) neg-controls --bundle evidence/acceptance_bundle --out evidence/neg_controls_report.json
