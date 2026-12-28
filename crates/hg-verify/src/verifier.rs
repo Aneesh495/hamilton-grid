@@ -354,7 +354,7 @@ pub fn verify_bundle(bundle_dir: &Path) -> VerificationReport {
         }
     }
 
-    match verify_canonical_gate(bundle_dir,&summary_json,&witness_json,expected_cells) {
+    match verify_canonical_gate(bundle_dir,&summary_json,&witness_json,expected_cells,final_ckpt.config.spawn_rule) {
         Ok(ticks)=>report.canonical_raw_ticks_replayed=ticks,
         Err(fail)=>{report.failures.push(fail);return report;}
     }
@@ -362,7 +362,7 @@ pub fn verify_bundle(bundle_dir: &Path) -> VerificationReport {
     report
 }
 
-fn verify_canonical_gate(dir:&Path,summary:&JsonValue,witness:&JsonValue,cells:u64)->Result<u64,VerifyFailure>{
+fn verify_canonical_gate(dir:&Path,summary:&JsonValue,witness:&JsonValue,cells:u64,spawn:hg_core::SpawnRule)->Result<u64,VerifyFailure>{
     let fail=|detail:&str|VerifyFailure{code:RejectCode::RollupAccountingMismatch,detail:detail.into()};
     let declared=summary.get("gate2_full_fill_passed").and_then(JsonValue::as_bool).unwrap_or(false);
     let raw_path=dir.join("canonical_raw_campaign.json");
@@ -372,7 +372,7 @@ fn verify_canonical_gate(dir:&Path,summary:&JsonValue,witness:&JsonValue,cells:u
     }
     let count=summary.get("gate2_canonical_raw_ticks").and_then(JsonValue::as_u64)
         .ok_or_else(||fail("missing canonical raw tick count"))?;
-    if count!=100_000_000 || cells!=1_000_000
+    if count!=100_000_000 || cells!=1_000_000 || spawn!=hg_core::SpawnRule::CanonicalCombV1
         || summary.get("board_width").and_then(JsonValue::as_u64)!=Some(1000)
         || summary.get("board_height").and_then(JsonValue::as_u64)!=Some(1000)
         || summary.get("gate2_independently_reconciled_raw_ticks").and_then(JsonValue::as_u64)!=Some(count) {

@@ -63,7 +63,7 @@ jobs:
           summary = json.loads((root / "bundle/bundle_summary.json").read_text())
           verify = json.loads((root / "verification_report.json").read_text())
           neg = json.loads((root / "neg_controls_report.json").read_text())
-          assert summary["gate2_full_fill_passed"] is True
+          assert summary["gate2_full_fill_passed"] is True, summary
           assert summary["gate2_canonical_raw_ticks"] == 100_000_000
           assert verify["canonical_raw_ticks_replayed"] == 100_000_000
           assert verify["final_board_cells_verified"] == 1_000_000

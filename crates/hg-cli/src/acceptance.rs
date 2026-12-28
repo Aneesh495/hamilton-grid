@@ -5,7 +5,7 @@
 
 use crate::bench::run_bench;
 use crate::cycle_test::run_cycle_test;
-use crate::full_fill::run_full_fill_and_workloads;
+use crate::full_fill::run_full_fill_and_workloads_with_spawn;
 use crate::inspect_cmd::run_export_cycle_diagram;
 use crate::profile_report::run_profile_charts;
 use crate::soak::run_soak;
@@ -37,12 +37,13 @@ pub fn run_acceptance(
     let gate1_ok = cycle_rep.get("passed").and_then(|v| v.as_bool()).unwrap_or(false);
 
     // Gate 2: 1000x1000 full-fill witness + workloads + >= 100M ticks
-    let (ff, workload_rows, workload_auditor_raw_ticks) = run_full_fill_and_workloads(
+    let (ff, workload_rows, workload_auditor_raw_ticks) = run_full_fill_and_workloads_with_spawn(
         1000,
         1000,
         20261213,
         CyclePattern::CombHorizontal,
         out_dir,
+        Some(hg_core::SpawnRule::CanonicalCombV1),
     )?;
     let gate2_full_board_witness = ff.terminal == Some(TerminalReason::VictoryFullBoard)
         && ff.final_length == 1_000_000;
