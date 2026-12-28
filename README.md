@@ -27,6 +27,24 @@ cargo run --release -p hg-cli -- canonical-check --width 8 --height 8 --seed 71 
 The command supports bounded dimensions 2–24, at least one even, and up to 2,000,000 actual raw ticks. It reports actual audited raw ticks separately from skipped batch ticks. This pilot does not certify the historical million-cell witness, full raw reconciliation target, browser implementation of the new profile, or 24-hour soak.
 
 
+### Native canonical-index selection benchmark
+
+The native canonical profile maintains a compact bit-packed free-rank index
+synchronized with occupancy mutations. The memory report includes the
+word bits and their Fenwick population tree; legacy sampling allocates neither.
+
+```sh
+cargo run --release -p hg-cli -- canonical-index-bench --width 1000 --height 1000 --queries 32 --seed 71 --out evidence/canonical_index_bench.json
+```
+
+Three deterministic synthetic occupancies (nominal 1/8, 4/8 and 7/8 occupied)
+use identical head-relative ordinal inputs for indexed and literal scan
+selection. The report includes exact match counts, index bytes, actual
+examined cells and measured selection nanoseconds. Dimensions are bounded to
+2-1000, at least one even, with 1-128 queries per profile. This is a native
+selection microbenchmark, not measured raw game tick throughput or full-fill
+acceptance.
+
 ## Visual Showcase
 
 ### 1000 x 1000 Showcase & Live Telemetry (WebGL2 + Canvas2D Overlays)

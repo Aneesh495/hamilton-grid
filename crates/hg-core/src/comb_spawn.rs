@@ -361,3 +361,109 @@ mod indexed_tests {
         }
     }
 }
+
+
+/// Same deterministic occupancy and ordinal inputs for both native paths.
+/// Timings measure selection only, not game tick throughput or rendering.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CanonicalIndexBenchRow {
+    pub occupied_eighths: u32,
+    pub free_cells: u32,
+    pub index_bytes: usize,
+    pub queries: u32,
+    pub matched: u32,
+    pub literal_cells_examined: u64,
+    pub indexed_ns: u128,
+    pub literal_scan_ns: u128,
+}
+
+pub fn benchmark_canonical_index(
+    width: u32,
+    height: u32,
+    queries: u32,
+    seed: u64,
+) -> Result<Vec<CanonicalIndexBenchRow>, String> {
+    use crate::{CellKind, DenseOccupancy, DeterministicRng, RngKind};
+    use std::time::Instant;
+    if !(2..=1000).contains(&width) || !(2..=1000).contains(&height)
+        || (width % 2 == 1 && height % 2 == 1) || !(1..=128).contains(&queries)
+    {
+        return Err("canonical-index-bench expects dimensions 2..1000, at least one even, and 1..128 queries".into());
+    }
+    let n = width * height;
+    let mut rows = Vec::new();
+    for occupied_eighths in [1, 4, 7] {
+        let mut occ = DenseOccupancy::new(width, height, false);
+        let baseline_bytes = occ.memory_accounting().free_pool_bytes;
+        occ.enable_canonical_free_index();
+        for rank in 0..n {
+            // Never occupy the final rank: even the smallest supported board
+            // keeps one free cell at every synthetic density.
+            if rank % 8 < occupied_eighths && rank + 1 < n {
+                let cell = canonical_comb_cell(width, height, rank).ok_or("invalid benchmark rank")?;
+                occ.mark_snake(cell, CellKind::Body);
+            }
+        }
+        let free = occ.free_pool.free_count();
+        let index_bytes = occ.memory_accounting().free_pool_bytes - baseline_bytes;
+        let mut rng = DeterministicRng::new(RngKind::SplitMix64, seed);
+        let groups = (n - 1).div_ceil(8);
+        let inputs: Vec<(u32, u32)> = (0..queries).map(|_| {
+            // Rank at each group start is occupied by construction.
+            (8 * rng.uniform_u32(groups), rng.uniform_u32(free))
+        }).collect();
+        let mut indexed = Vec::with_capacity(inputs.len());
+        let t = Instant::now();
+        for &(head, ordinal) in &inputs {
+            indexed.push(occ.canonical_free_after(head, ordinal).ok_or("index failed to select")?);
+        }
+        let indexed_ns = t.elapsed().as_nanos();
+        let mut literal = Vec::with_capacity(inputs.len());
+        let mut literal_cells_examined = 0u64;
+        let t = Instant::now();
+        for &(head, mut ordinal) in &inputs {
+            let mut selected = None;
+            for offset in 1..n {
+                literal_cells_examined += 1;
+                let cell = canonical_comb_cell(width, height, (head + offset) % n)
+                    .ok_or("invalid literal scan rank")?;
+                if occ.kind(cell) == CellKind::Empty {
+                    if ordinal == 0 { selected = Some(cell); break; }
+                    ordinal -= 1;
+                }
+            }
+            literal.push(selected.ok_or("literal rank scan failed to select")?);
+        }
+        let literal_scan_ns = t.elapsed().as_nanos();
+        let matched = indexed.iter().zip(&literal).filter(|(a, b)| a == b).count() as u32;
+        if matched != queries { return Err("indexed and literal benchmark selections differ".into()); }
+        rows.push(CanonicalIndexBenchRow {
+            occupied_eighths, free_cells: free, index_bytes, queries, matched,
+            literal_cells_examined, indexed_ns, literal_scan_ns,
+        });
+    }
+    Ok(rows)
+}
+
+#[cfg(test)]
+mod benchmark_tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn measured_million_cell_index_selection_matches_literal_scan() {
+        let rows = benchmark_canonical_index(1000, 1000, 32, 71).unwrap();
+        assert_eq!(rows.len(), 3);
+        for row in rows {
+            assert_eq!(row.matched, 32);
+            assert_eq!(row.index_bytes, 187504);
+            assert!(row.literal_cells_examined >= 32);
+            // Direct stdout is visible in the standard hosted test log.
+            writeln!(std::io::stdout(), "canonical-index-bench width=1000 height=1000 occupied_eighths={} queries={} exact_matches={} index_bytes={} literal_cells_examined={} indexed_ns={} literal_scan_ns={}",
+                row.occupied_eighths, row.queries, row.matched, row.index_bytes,
+                row.literal_cells_examined, row.indexed_ns, row.literal_scan_ns).unwrap();
+        }
+        assert!(benchmark_canonical_index(999, 999, 32, 71).is_err());
+        assert!(benchmark_canonical_index(1000, 1000, 0, 71).is_err());
+    }
+}

@@ -22,3 +22,25 @@ fn canonical_check_cli_reports_actual_evidence_and_rejects_invalid_grid() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), report);
     let _ = std::fs::remove_file(path);
 }
+
+
+#[test]
+fn canonical_index_bench_cli_emits_exact_selection_evidence() {
+    let path = std::env::temp_dir().join(format!("hg-index-bench-{}.json", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let run = Command::new(env!("CARGO_BIN_EXE_hamilton-grid"))
+        .args(["canonical-index-bench", "--width", "20", "--height", "14", "--queries", "8", "--seed", "71", "--out"])
+        .arg(&path).output().unwrap();
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    let report = std::fs::read_to_string(&path).unwrap();
+    assert!(report.contains("canonical_index_bench_v1"));
+    assert_eq!(report.matches("\"exact_matches\": 8").count(), 3);
+    assert_eq!(report.matches("\"indexed_ns_decimal\"").count(), 3);
+    assert_eq!(report.matches("\"literal_scan_ns_decimal\"").count(), 3);
+    let invalid = Command::new(env!("CARGO_BIN_EXE_hamilton-grid"))
+        .args(["canonical-index-bench", "--width", "999", "--height", "999", "--out"])
+        .arg(&path).output().unwrap();
+    assert!(!invalid.status.success());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), report);
+    let _ = std::fs::remove_file(&path);
+}
