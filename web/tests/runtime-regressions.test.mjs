@@ -74,10 +74,56 @@ test("worker reports only actually executed steps and zero on terminal idle", as
     // Restore starts a new clock window instead of retaining the last run's TPS.
     send({ type: "export_ckpt" });
     const saved = messages.at(-1).ckpt;
+    const bad = structuredClone(saved);
+    bad.freePoolCells.pop();
+    send({ type: "restore_ckpt", ckpt: bad });
+    assert.equal(messages.at(-1).type, "ckpt_restore_error");
+    assert.equal(snapshot().rawTicks, burst.rawTicks);
     send({ type: "restore_ckpt", ckpt: saved });
+    assert.equal(messages.at(-2).type, "ckpt_restored");
     assert.equal(snapshot().tpsMeasured, 0);
   } finally {
     globalThis.performance = originalPerformance;
     delete globalThis.self;
   }
+});
+
+test("dense checkpoint replacement clears sparse episode state", () => {
+  const source = new HamiltonEngine(config());
+  source.step(1);
+  source.step(1);
+  const saved = source.exportCheckpoint();
+  const target = new HamiltonEngine({ ...config("infinite_arena"), topology: "infinite_chunked", width: 0, height: 0 });
+  target.step(1);
+  target.restoreCheckpoint(saved);
+  assert.equal(target.sparseMap, null);
+  assert.equal(target.sparseBody, null);
+  assert.equal(target.sparseOccupied.size, 0);
+  assert.equal(target.sparseFood, null);
+  assert.deepEqual(target.exportCheckpoint(), saved);
+  assert.deepEqual(target.step(1), source.step(1));
+  assert.deepEqual(target.exportCheckpoint(), source.exportCheckpoint());
+});
+
+test("invalid dense checkpoint is rejected without changing the active episode", () => {
+  const engine = new HamiltonEngine(config());
+  engine.step(1);
+  const saved = engine.exportCheckpoint();
+  const cases = [
+    (c) => { c.bodyTailToHead[1] = c.bodyTailToHead[0]; },
+    (c) => { c.freePoolCells[0] = c.freePoolCells[1]; },
+    (c) => { c.freePoolCells.pop(); },
+    (c) => { c.rngWordsHex = ["0", "0", "0", "0"]; },
+    (c) => { c.rawTicks++; },
+  ];
+  for (const mutate of cases) {
+    const bad = structuredClone(saved);
+    mutate(bad);
+    assert.throws(() => engine.restoreCheckpoint(bad), /checkpoint/i);
+    assert.deepEqual(engine.exportCheckpoint(), saved);
+  }
+  const control = new HamiltonEngine(config());
+  control.restoreCheckpoint(saved);
+  assert.deepEqual(engine.step(1), control.step(1));
+  assert.deepEqual(engine.exportCheckpoint(), control.exportCheckpoint());
 });

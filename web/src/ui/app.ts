@@ -184,6 +184,19 @@ export class HamiltonApp {
   }
 
   private handleWorkerMessage(data: WorkerSnapshotPayload | { type: string; ckpt?: SimCheckpointJson }): void {
+    if (data.type === "ckpt_restore_error") {
+      this.snapshotInFlight = false;
+      this.showBanner((data as { type: string; message: string }).message, true);
+      return;
+    }
+    if (data.type === "ckpt_restored") {
+      const restored = data as { type: string; config: SimConfig; tick: number };
+      this.config = restored.config;
+      this.syncControlsFromConfig();
+      this.fitFullGrid();
+      this.showBanner(`Restored checkpoint at tick ${restored.tick.toLocaleString()}.`, false);
+      return;
+    }
     if (data.type === "ckpt_exported") {
       const ckpt = (data as { type: string; ckpt: SimCheckpointJson | null }).ckpt;
       if (this.pendingBookmarkAction) {
@@ -197,7 +210,6 @@ export class HamiltonApp {
               (bm) => this.restoreCheckpoint(bm.ckpt),
               (bm, alt) => {
                 this.restoreCheckpoint({ ...bm.ckpt, config: { ...bm.ckpt.config, policy: alt } });
-                this.showBanner(`Branched from tick ${bm.tick.toLocaleString()} with ${alt}.`, false);
               },
             );
           }
@@ -1002,27 +1014,10 @@ export class HamiltonApp {
   }
 
   private restoreCheckpoint(ckpt: SimCheckpointJson): void {
-    this.config = {
-      specVersion: 1,
-      width: ckpt.config.width,
-      height: ckpt.config.height,
-      topology: ckpt.config.topology,
-      mode: ckpt.config.mode,
-      rngKind: ckpt.config.rngKind,
-      seed: BigInt("0x" + ckpt.config.seedHex),
-      initialLength: ckpt.config.initialLength,
-      growthPerFood: ckpt.config.growthPerFood,
-      obstaclePreset: ckpt.config.obstaclePreset,
-      obstacleDensityBps: ckpt.config.obstacleDensityBps,
-      nonGrowthPickupCount: ckpt.config.nonGrowthPickupCount,
-      hazardTokenCount: ckpt.config.hazardTokenCount,
-      cyclePattern: ckpt.config.cyclePattern,
-      policy: ckpt.config.policy,
-    };
-    this.syncControlsFromConfig();
-    this.fitFullGrid();
+    this.running = false;
+    this.pendingManualDir = null;
     this.postWorker({ type: "restore_ckpt", ckpt });
-    this.showBanner(`Restored checkpoint at tick ${ckpt.tick.toLocaleString()}.`, false);
+    this.showBanner("Checking checkpoint...", false);
   }
 
   private tryAutoRestoreFromStorage(): boolean {

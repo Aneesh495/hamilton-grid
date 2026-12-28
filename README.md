@@ -205,3 +205,10 @@ browser, then use `npm --prefix web run test:browser`. An existing installation
 may be selected with `HG_PLAYWRIGHT_MODULE` and `HG_CHROME_BIN`. The browser
 probe checks a real worker and ordinary browser timing; it is distinct from
 the deterministic Node runtime suite and the hosted TypeScript check.
+
+Dense checkpoint replacement validates the finite grid, current counters,
+random-generator state, adjacent body and complete disjoint occupancy before
+committing a reconstructed episode. A failed restore retains the active state;
+the UI announces a successful restore only after the worker acknowledges it.
+This is structural validation of the stored state, not a cryptographic replay
+certificate or independent proof of its full history.
