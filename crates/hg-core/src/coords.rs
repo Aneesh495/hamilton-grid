@@ -189,8 +189,8 @@ impl WorldPos {
     #[inline(always)]
     pub fn direction_to(self, next: Self, width: u32, height: u32, topology: TopologyKind) -> Option<Dir> {
         if topology == TopologyKind::InfiniteChunked {
-            let dx = next.x - self.x;
-            let dy = next.y - self.y;
+            let dx = next.x.checked_sub(self.x)?;
+            let dy = next.y.checked_sub(self.y)?;
             return match (dx, dy) {
                 (0, -1) => Some(Dir::Up),
                 (1, 0) => Some(Dir::Right),
@@ -198,6 +198,12 @@ impl WorldPos {
                 (-1, 0) => Some(Dir::Left),
                 _ => None,
             };
+        }
+        let valid = |p: Self| {
+            p.x >= 0 && p.y >= 0 && p.x < i64::from(width) && p.y < i64::from(height)
+        };
+        if !valid(self) || !valid(next) {
+            return None;
         }
         let wrap = topology.wraps();
         let p0 = GridPos::new(self.x as u32, self.y as u32);
@@ -315,4 +321,24 @@ pub fn dir_between_indices(a: u32, b: u32, width: u32, height: u32, wrap: bool) 
         }
     }
     None
+}
+
+#[cfg(test)]
+mod coordinate_domain_tests {
+    use super::*;
+
+    #[test]
+    fn finite_direction_does_not_alias_out_of_domain_world_coordinates() {
+        let topology = TopologyKind::BoundedWall;
+        let origin = WorldPos::new(0, 0);
+        let right = WorldPos::new(1, 0);
+        assert_eq!(origin.direction_to(right, 4, 4, topology), Some(Dir::Right));
+        for invalid in [WorldPos::new(1_i64 << 32, 0), WorldPos::new(4, 0), WorldPos::new(-1, 0)] {
+            assert_eq!(invalid.direction_to(right, 4, 4, topology), None);
+        }
+        assert_eq!(origin.direction_to(WorldPos::new((1_i64 << 32) + 1, 0), 4, 4, topology), None);
+        assert_eq!(origin.direction_to(right, 0, 4, TopologyKind::TorusWrap), None);
+        assert_eq!(WorldPos::new(3, 0).direction_to(origin, 4, 4, TopologyKind::TorusWrap), Some(Dir::Right));
+        assert_eq!(WorldPos::new(i64::MIN, 0).direction_to(WorldPos::new(i64::MAX, 0), 0, 0, TopologyKind::InfiniteChunked), None);
+    }
 }
