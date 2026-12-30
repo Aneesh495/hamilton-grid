@@ -316,3 +316,20 @@ pub fn dir_between_indices(a: u32, b: u32, width: u32, height: u32, wrap: bool) 
     }
     None
 }
+
+#[cfg(test)]
+mod coordinate_domain_tests {
+    use super::*;
+
+    #[test]
+    fn finite_direction_does_not_alias_out_of_domain_world_coordinates() {
+        let topology = TopologyKind::BoundedWall;
+        let origin = WorldPos::new(0, 0);
+        let right = WorldPos::new(1, 0);
+        assert_eq!(origin.direction_to(right, 4, 4, topology), Some(Dir::Right));
+        for invalid in [WorldPos::new(1_i64 << 32, 0), WorldPos::new(4, 0), WorldPos::new(-1, 0)] {
+            assert_eq!(invalid.direction_to(right, 4, 4, topology), None);
+        }
+        assert_eq!(origin.direction_to(WorldPos::new((1_i64 << 32) + 1, 0), 4, 4, topology), None);
+    }
+}
